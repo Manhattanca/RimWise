@@ -2,10 +2,14 @@
 
 namespace RimWise.Integration.AI;
 
-/// <summary>One locally attributed read failure at a time; warnings alone grant no authority.</summary>
+/// <summary>One active read-failure hypothesis at a time; requires an actual captured game error.</summary>
 public static class MetadataReadFailureTrials
 {
     public const string ReadFailureRemovalReason = "排序软件读取失败，且本轮游戏报错与该模组有关；为防止其他情况，已从排序剔除（安装文件保留；不代表已证明根因）";
+    public const string UnattributedReadFailureRemovalReason = "排序软件读取失败；本轮游戏有红字，但无法确认是否与该模组有关，按要求从排序剔除（安装文件保留；不代表已证明根因）";
+
+    public static string RemovalReason(TrialExclusion trial) => trial.ReadFailureUnattributed
+        ? UnattributedReadFailureRemovalReason : ReadFailureRemovalReason;
 
     public const string UnknownDependenciesNotice = "剩余普通模组中仍有读取失败项，其依赖关系未知；本次仅为定向排除试验，尚未证明根因。";
 
@@ -79,20 +83,31 @@ public static class MetadataReadFailureTrials
             || report.StartupFailure?.Context.EnvironmentFailure == true
             || report.StartupFailure?.Context.Evidence.Any(e => e.Code == "TestOrderMismatch") == true)
             return [];
-        var facts = report.DiagnosticFacts.Where(f => RuntimeConflictEvidence.IsDiagnosticCode(f.Code)).ToArray();
+        var facts = report.DiagnosticFacts.Where(f => RuntimeConflictEvidence.IsDiagnosticCode(f.Code)
+            && order.Any(id => Matches(id, f.PackageId))).ToArray();
         var blocker = MaintenanceFailureSignature.Blocker(report) is not null;
         bool Matches(string id, string factId) => id.Equals(factId, StringComparison.OrdinalIgnoreCase)
             || !catalogue.IsUnverifiedOrderIdentifier(id)
                 && catalogue.Resolve(id, version).UniqueInstallation is { PackageId.Length: > 0 } mod
                 && mod.PackageId.Equals(factId, StringComparison.OrdinalIgnoreCase);
-        var subjects = order.Where(id => IsAffected(catalogue, id, version) && facts.Any(f =>
+        var affected = order.Where(id => IsAffected(catalogue, id, version)).ToArray();
+        var subjects = affected.Where(id => facts.Any(f =>
             (!blocker || f.Code == "GameTestBlockingFailure") && Matches(id, f.PackageId))).ToArray();
-        return subjects.Select(id => Option(catalogue, order, retained, version, id))
-            .Where(o => o.BlockedReason is null && SafeRemoval(catalogue, order, retained, version, o.Identifier, o.RemovedIds))
-            .Select(o => new TrialExclusion(o.Identifier, o.RemovedIds.ToArray(), order.ToArray(),
-                facts.Where(f => Matches(o.Identifier, f.PackageId)).Select(f => f.Code).Distinct().ToArray(), attempt)
+        var unattributed = subjects.Length == 0;
+        // A captured red error with no reliable read-failure attribution is still tested
+        // conservatively, one active unreadable item at a time. Warnings without red errors
+        // never reach this path, and inactive entries are absent from `order`.
+        if (unattributed) subjects = affected;
+        return subjects.Select(id => (Id: id, Attributed: !unattributed && facts.Any(f =>
+                (!blocker || f.Code == "GameTestBlockingFailure") && Matches(id, f.PackageId))))
+            .Select(item => (Option: Option(catalogue, order, retained, version, item.Id), item.Id, item.Attributed))
+            .Where(item => item.Option.BlockedReason is null && SafeRemoval(catalogue, order, retained, version,
+                item.Id, item.Option.RemovedIds))
+            .Select(item => new TrialExclusion(item.Option.Identifier, item.Option.RemovedIds.ToArray(), order.ToArray(),
+                facts.Where(f => Matches(item.Id, f.PackageId)).Select(f => f.Code).DefaultIfEmpty("GameLogError").Distinct().ToArray(), attempt)
             {
                 ReadFailureRemoval = true,
+                ReadFailureUnattributed = !item.Attributed,
                 FailureFingerprint = MaintenanceFailureSignature.Create(report),
                 ErrorSignatures = report.ErrorSignatures.ToArray()
             }).ToArray();

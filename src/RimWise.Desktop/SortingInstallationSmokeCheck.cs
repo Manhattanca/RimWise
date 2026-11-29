@@ -46,6 +46,10 @@ internal static class SortingInstallationSmokeCheck
                 + "<supportedVersions><li>1.7</li></supportedVersions></ModMetaData>");
         }
         var paths = new GamePaths { LocalModsDirectory = mods, TargetVersionOverride = "1.7" };
+        var disabledAbout = Path.Combine(mods, "disabled", "About", "About.xml");
+        Directory.CreateDirectory(Path.GetDirectoryName(disabledAbout)!);
+        File.WriteAllText(disabledAbout, "<ModMetaData><name>disabled fixture</name><packageId>sample.disabled</packageId></ModMetaData>");
+        File.Move(disabledAbout, disabledAbout + ".disabled");
         var scan = new ModScanner().Scan(paths, inspectContent: false);
         void Load(params string[] ids)
         {
@@ -103,7 +107,8 @@ internal static class SortingInstallationSmokeCheck
             Check(vm.CurrentCatalogue!.Resolve("sample.b", new(1, 7)).UniqueInstallation is { Metadata: null, PackageId: "sample.b" },
                 "读取失败仅保留核对过的身份，不复用或伪造依赖");
             Check(panel.MetadataReadWarning.Visibility == Visibility.Visible && panel.ResponseText.Text.Contains("读取记录")
-                && panel.ResponseText.Text.Contains(brokenAbout.Replace("\\About\\About.xml", "")), "独立警告提供异常位置及查看读取记录指引");
+                && panel.ResponseText.Text.Contains(brokenAbout.Replace("\\About\\About.xml", ""))
+                && !panel.ResponseText.Text.Contains("sample.disabled"), "独立警告仅涉及当前排序并提供读取记录指引");
             var readIssuesButton = panel.MetadataReadWarning.Children.OfType<Button>().Single();
             panel.UpdateLayout();
             readIssuesButton.BringIntoView();

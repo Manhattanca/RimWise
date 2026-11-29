@@ -23,7 +23,11 @@ public partial class MainWindow
 
     private void InitializeGameTools()
     {
-        gameStatusTimer.Tick += (_, _) => GameStatusItem.Header = gameProcesses.Status;
+        gameStatusTimer.Tick += async (_, _) =>
+        {
+            GameStatusItem.Header = gameProcesses.Status;
+            await ObserveGameUseAsync();
+        };
         gameStatusTimer.Start();
     }
 

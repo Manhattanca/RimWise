@@ -136,6 +136,83 @@ public sealed class ModScanner
         }
     }
 
+    /// <summary>Refreshes metadata only for installations represented by the current order.</summary>
+    public ModScanResult RefreshCurrentOrder(GamePaths paths, IReadOnlyList<string> order,
+        ModCatalogue previousCatalogue, CancellationToken cancellationToken = default,
+        GameVersion? targetOverride = null)
+    {
+        paths = paths.Normalize();
+        cancellationToken.ThrowIfCancellationRequested();
+        var diagnostics = new List<CatalogueDiagnostic>();
+        var version = new GameVersionDetection(null, string.Empty, string.Empty);
+        try { version = GameVersionDetector.Detect(paths.GameDirectory); }
+        catch (Exception ex) when (ReadFailure(ex))
+        { diagnostics.Add(new("VersionReadFailed", DiagnosticSeverity.Warning, ex.Message, paths.GameDirectory)); }
+        var target = targetOverride ?? GameVersion.Parse(paths.TargetVersionOverride) ?? version.Version;
+        if (target is null)
+            diagnostics.Add(new("GameVersionUnknown", DiagnosticSeverity.Warning,
+                "未识别游戏版本，可在设置中指定；版本条件规则尚不能完整判断。", version.EvidenceFile));
+
+        var roots = new List<(string Path, ModSource Source)>();
+        if (paths.GameDirectory.Length > 0) roots.Add((Path.Combine(paths.GameDirectory, "Data"), ModSource.Game));
+        var local = paths.LocalModsDirectory.Length > 0 ? paths.LocalModsDirectory
+            : paths.GameDirectory.Length > 0 ? Path.Combine(paths.GameDirectory, "Mods") : string.Empty;
+        if (local.Length > 0) roots.Add((local, ModSource.Local));
+        if (paths.WorkshopDirectory.Length > 0) roots.Add((paths.WorkshopDirectory, ModSource.Workshop));
+        if (roots.Count == 0) diagnostics.Add(new("NoScanPaths", DiagnosticSeverity.Warning, "请先设置游戏或模组目录。"));
+        foreach (var root in roots)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try { ReadOnlyMetadata.CheckPath(root.Path, root.Path); }
+            catch (Exception ex) when (ReadFailure(ex))
+            { diagnostics.Add(new("ScanRootUnreadable", DiagnosticSeverity.Warning, $"无法完整扫描所选目录：{ex.Message}", root.Path)); }
+        }
+        if (diagnostics.Any(issue => issue.Code is "ScanRootUnreadable" or "NoScanPaths"))
+            return new(version, target, previousCatalogue, diagnostics.AsReadOnly());
+
+        var refreshedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var refreshed = new Dictionary<string, ModInstallation>(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in order.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var candidate in previousCatalogue.Resolve(id, target).Candidates)
+            {
+                var directory = Path.GetFullPath(candidate.Directory);
+                if (!refreshedDirectories.Add(directory)) continue;
+                var root = roots.FirstOrDefault(item => candidate.Source == item.Source
+                    && IsWithin(directory, item.Path));
+                if (root.Path is null)
+                    throw new IOException("当前排序中的模组路径已不在配置的安装目录内，请刷新主列表后重试。");
+                if (!Directory.Exists(directory)) continue;
+                var about = Path.Combine(directory, "About", "About.xml");
+                var installation = ReadInstallation(directory, root.Path, candidate.Source, about, target, previousCatalogue);
+                if (installation is not null) refreshed[directory] = installation with
+                {
+                    LastUpdatedUtc = candidate.LastUpdatedUtc,
+                    CodeKind = candidate.CodeKind,
+                    ContentKinds = candidate.ContentKinds
+                };
+            }
+        }
+
+        var installations = previousCatalogue.Installations
+            .Where(mod => !refreshedDirectories.Contains(Path.GetFullPath(mod.Directory)))
+            .Concat(refreshed.Values).ToArray();
+        var catalogue = new ModCatalogue(installations, previousCatalogue.UnverifiedOrderIdentifiers);
+        diagnostics.AddRange(CatalogueAnalysis.Inspect(catalogue, target));
+        cancellationToken.ThrowIfCancellationRequested();
+        return new(version, target, catalogue, diagnostics.AsReadOnly())
+        { ActivityRoots = roots.Where(root => root.Source != ModSource.Game).Select(root => root.Path).ToArray() };
+    }
+
+    private static bool IsWithin(string path, string root)
+    {
+        path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        return path.Equals(root, StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static ModInstallation? ReadInstallation(string directory, string boundary, ModSource source, string about,
         GameVersion? target, ModCatalogue? previousCatalogue = null)
     {

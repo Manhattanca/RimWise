@@ -9,11 +9,15 @@ public sealed record TrialExclusion(string SelectedId, string[] RemovedIds, stri
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReadFailureRemoval { get; init; } = false;
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReadFailureUnattributed { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool SuspectedFailureVerification { get; init; }
     public string? FailureFingerprint { get; init; }
     public string[] ErrorSignatures { get; init; } = [];
     internal void Validate()
     {
+        if (ReadFailureUnattributed && !ReadFailureRemoval)
+            throw new InvalidDataException("读取异常的未归因标记缺少读取失败移出授权。");
         if (SuspectedFailureVerification && (ReadFailureRemoval || DiagnosticCodes is null
             || !DiagnosticCodes.Any(SuspectedModFailureTrials.IsFailureCode)))
             throw new InvalidDataException("疑似故障验证记录缺少对应的加载失败证据。");
@@ -144,6 +148,7 @@ internal static class TrialExclusionPlanning
             if (!current.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(trial.TestedOrder))
                 throw new InvalidDataException("临时试排除的测试组合已变化。");
             if (trial.ReadFailureRemoval && (!MetadataReadFailureTrials.IsAffected(catalogue, trial.SelectedId, version)
+                || trial.ReadFailureUnattributed && trial.FailureFingerprint is null
                 || !MetadataReadFailureTrials.SafeRemoval(catalogue, current, retained, version, trial.SelectedId, trial.RemovedIds)))
                 throw new InvalidDataException("读取失败试排除的元数据标记或依赖保护已变化。");
             var option = trial.ReadFailureRemoval
@@ -198,7 +203,7 @@ internal static class TrialExclusionPlanning
         }
         return new(before.ToArray(), rejected.Count == 0 ? target.ToArray() : before.ToArray(),
             AiOrderPlanner.Fingerprint(before, catalogue, retained, rules, version), rejected.ToArray(),
-            trials.Select(t => (t.ReadFailureRemoval ? MetadataReadFailureTrials.ReadFailureRemovalReason + "："
+            trials.Select(t => (t.ReadFailureRemoval ? MetadataReadFailureTrials.RemovalReason(t) + "："
                 : t.SuspectedFailureVerification ? "疑似故障模组验证（临时停用，未证明根因）：" : "临时试排除（未证明根因）：") + t.SelectedId)
                 .Concat(trials.Any(t => t.ReadFailureRemoval) && MetadataReadFailureTrials.HasUnknownDependencies(constraints, target, version)
                     ? [MetadataReadFailureTrials.UnknownDependenciesNotice] : Array.Empty<string>()).ToArray());

@@ -46,21 +46,27 @@ internal static class TrialExclusionChecks
         check("read failure requires this round attributed red facts and complete capture", () =>
         {
             var c = ReadCatalogue(Unreadable("trial.a"), Mod("trial.b"), Mod("trial.c"));
-            foreach (var report in new[] { new MaintenanceGameReport(true, []), Error("trial.b"),
-                Error("trial.a") with { Errors = [] }, Error("trial.a") with { DiagnosticFacts = [] },
+            foreach (var report in new[] { new MaintenanceGameReport(true, []),
+                Error("trial.a") with { Errors = [] },
                 Error("trial.a") with { CanDiagnose = false },
                 Error("trial.a") with { StartupFailure = new(new("ProbeCompleted", false, true, [new("GraphicsDriverUnavailable")]), []) },
                 Error("trial.a") with { StartupFailure = new(new("ProbeCompleted", false, true, [new("TestOrderMismatch")]), []) } })
-                Assert(ReadCandidates(c, report).Count == 0);
+            Assert(ReadCandidates(c, report).Count == 0);
             Assert(ReadCandidates(c, Error("trial.a")).Single() is { ReadFailureRemoval: true, SelectedId: "trial.a" });
+            Assert(ReadCandidates(c, Error("trial.a") with { DiagnosticFacts = [] }).Single().ReadFailureUnattributed);
+            Assert(ReadCandidates(c, Error("trial.b")).Single().ReadFailureUnattributed);
             Assert(ReadCandidates(catalogue, Error("trial.a")).Count == 0);
+            var uncertain = ReadCandidates(c, Error("trial.c")).Single();
+            Assert(uncertain.ReadFailureUnattributed
+                && MetadataReadFailureTrials.RemovalReason(uncertain).Contains("无法确认是否与该模组有关"));
+            Assert(ReadCandidates(c, Error("trial.c"), order: ["trial.b", "trial.c"]).Count == 0);
         });
         check("read failure full original precedes single directed unpaid retest", () =>
         {
             var c = ReadCatalogue(Unreadable("trial.a"), Mod("trial.b"), Mod("trial.c"));
             var game = new Session(c, Original) { Report = ids => ids.Contains("trial.a") ? Error("trial.a") : new(true, []) };
             var client = new Client(); var result = ReadRun(c, game, client);
-            Assert(result.Outcome == MaintenanceOutcome.Passed && client.Calls == 0 && result.Attempts == 2
+            Assert(result.Outcome == MaintenanceOutcome.Passed && client.Calls == 1 && result.Attempts == 2
                 && result.TrialExclusions.Single().ReadFailureRemoval && result.OriginalRestored && !game.Accepted);
             Assert(!result.Message.Contains("需由玩家确认") && result.Message.Contains("按已记录授权结算"));
             Assert(game.Tested[0].SequenceEqual(Original) && game.Tested[1].SequenceEqual(["trial.b", "trial.c"]));
@@ -75,7 +81,7 @@ internal static class TrialExclusionChecks
             var game = new Session(c, Original) { Report = ids => ids.Contains("trial.a") ? Error("trial.a")
                 : ids.Contains("trial.b") ? Error("trial.b") : new(true, []) };
             var client = new Client(); var result = ReadRun(c, game, client);
-            Assert(result.Outcome == MaintenanceOutcome.Passed && client.Calls == 0 && result.Attempts == 3
+            Assert(result.Outcome == MaintenanceOutcome.Passed && client.Calls == 2 && result.Attempts == 3
                 && result.TrialExclusions.Count == 2 && result.TrialExclusions.All(t => t.ReadFailureRemoval));
             Assert(game.Tested[0].SequenceEqual(Original) && game.Tested[1].SequenceEqual(["trial.b", "trial.c"])
                 && game.Tested[2].SequenceEqual(["trial.c"]));
@@ -122,25 +128,17 @@ internal static class TrialExclusionChecks
                 Assert(history.Count == 2 && history[0].TestedOrder.SequenceEqual(original)
                     && history[1].TestedOrder.SequenceEqual(original.Except(history[0].RemovedIds, StringComparer.OrdinalIgnoreCase)));
             });
-        foreach (var readFailureFirst in new[] { false, true })
-            check("mixed trial settlement wording " + (readFailureFirst ? "read failure first" : "ordinary first"), () =>
+        check("unattributed active read failure is removed after AI analysis before reorder", () =>
             {
                 var c = ReadCatalogue(Mod("trial.a"), Unreadable("trial.b"), Mod("trial.c"));
-                var game = new Session(c, Original) { Report = ids =>
-                {
-                    var first = readFailureFirst ? "trial.b" : "trial.a";
-                    var second = readFailureFirst ? "trial.a" : "trial.b";
-                    return ids.Contains(first) ? Error(first) : ids.Contains(second) ? Error(second) : new(true, []);
-                } };
+                var game = new Session(c, Original) { Report = ids => ids.SequenceEqual(Original) ? Error("trial.a") : Error("trial.c") };
                 var client = new Client();
-                var result = new LevelOneMaintenance(client, new(Root()), game, testOriginalFirst: false)
-                    .RunAsync(Request(), c, [], new() { ReadFailureTrialsEnabled = true }, null, default)
-                    .GetAwaiter().GetResult();
-                Assert(result.Outcome == MaintenanceOutcome.Passed && result.TrialExclusions.Count == 2
-                    && result.TrialExclusions[0].ReadFailureRemoval == readFailureFirst
-                    && result.TrialExclusions[1].ReadFailureRemoval != readFailureFirst && client.Calls == 1, result.Message);
-                Assert(result.Message.Contains("需由玩家确认普通试排除项是否移出")
-                    && result.Message.Contains("读取失败移出项按已记录授权结算"), result.Message);
+                var result = ReadRun(c, game, client);
+                Assert(result.Outcome == MaintenanceOutcome.Stopped && result.TrialExclusions.Single() is
+                    { ReadFailureRemoval: true, ReadFailureUnattributed: true }
+                    && client.Calls == 2 && game.Tested.Count == 2 && game.Tested[1].SequenceEqual(["trial.a", "trial.c"]), result.Message);
+                Assert(result.Message.Contains("按已记录授权结算")
+                    && MetadataReadFailureTrials.RemovalReason(result.TrialExclusions.Single()).Contains("无法确认"), result.Message);
             });
         check("read failure stopped settlement does not ask for ordinary trial confirmation", () =>
         {
@@ -167,14 +165,15 @@ internal static class TrialExclusionChecks
             Assert(client.Calls == 1 && result.TrialExclusions.Count == 0 && game.Tested.Count == 1
                 && game.Tested[0].SequenceEqual(Original) && result.OriginalRestored, result.Message);
         });
-        check("unrelated unreadable item does not block valid AI reorder", () =>
+        check("unattributed active unreadable item is removed before applying AI reorder", () =>
         {
             var c = ReadCatalogue(Unreadable("trial.a"), Mod("trial.b"), Mod("trial.c"));
             var game = new Session(c, Original) { Report = ids => ids.SequenceEqual(Original) ? Error("trial.b") : new(true, []) };
             var client = new Client { Actions = [new("reorder", "trial.c", 2, false, null, null)] };
             var result = ReadRun(c, game, client);
-            Assert(result.Outcome == MaintenanceOutcome.Passed && client.Calls == 1 && result.TrialExclusions.Count == 0
-                && game.Tested.Count == 2 && game.Tested[1].SequenceEqual(["trial.a", "trial.c", "trial.b"]), result.Message);
+            Assert(result.Outcome == MaintenanceOutcome.Passed && client.Calls == 1 && result.TrialExclusions.Single() is
+                { ReadFailureRemoval: true, ReadFailureUnattributed: true }
+                && game.Tested.Count == 2 && game.Tested[1].SequenceEqual(["trial.b", "trial.c"]), result.Message);
         });
         check("read failure opt in and retest attempt limits are not widened", () =>
         {
@@ -207,14 +206,14 @@ internal static class TrialExclusionChecks
             Assert(ReadCandidates(affectedChild, Error("trial.a")).Single().RemovedIds.SequenceEqual(["trial.a", "trial.b"]));
             var game = new Session(c, Original) { Report = ids => ids.Contains("trial.a") ? Error("trial.a") : new(true, []) };
             var client = new Client(); var result = ReadRun(c, game, client);
-            Assert(result.Outcome == MaintenanceOutcome.Passed && client.Calls == 0
+            Assert(result.Outcome == MaintenanceOutcome.Passed && client.Calls == 1
                 && game.Tested[1].SequenceEqual(["trial.c"]));
         });
         check("opaque read failure needs the identical token and revalidates on replay", () =>
         {
             string[] order = ["opaque_steam", "trial.b", "trial.c"];
             var c = new ModCatalogue([Mod("trial.b"), Mod("trial.c")], unverifiedOrderIdentifiers: ["opaque_steam"]);
-            Assert(ReadCandidates(c, Error("opaque"), order).Count == 0);
+            Assert(ReadCandidates(c, Error("opaque"), order).Single().ReadFailureUnattributed);
             var trial = ReadCandidates(c, Error("opaque_steam"), order).Single();
             Assert(trial.ReadFailureRemoval && trial.RemovedIds.SequenceEqual(["opaque_steam"]));
             var dependent = new ModCatalogue([Mod("trial.b", ["opaque_steam"]), Mod("trial.c")],
@@ -488,7 +487,8 @@ internal static class TrialExclusionChecks
             Assert(result.OriginalRestored && client.Calls == 0 && result.ReportedTokens == (overOutputLimit ? 4197 : 120));
             if (overOutputLimit)
                 Assert(result.Outcome == MaintenanceOutcome.Stopped && result.TrialExclusions.Count == 0
-                    && game.Tested.Count == 0 && result.Message.Contains("输出上限"));
+                    && game.Tested.Count == 0 && result.Message.Contains("输出上限"),
+                    $"outcome={result.Outcome}; trials={result.TrialExclusions.Count}; tested={game.Tested.Count}; message={result.Message}");
             else
                 Assert(result.Outcome == MaintenanceOutcome.Stopped && result.TrialExclusions.Count == 0
                     && game.Tested.Count == 0 && result.Message.Contains("已停止自动排序"));

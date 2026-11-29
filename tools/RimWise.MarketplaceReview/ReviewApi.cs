@@ -70,7 +70,7 @@ internal sealed class ReviewApi : IDisposable
         if (json.RootElement.ValueKind != JsonValueKind.Array || json.RootElement.GetArrayLength() > 1000)
             throw new InvalidDataException("服务器返回的待审列表无效或过大。");
         var items = json.RootElement.EnumerateArray().Select(ParseItem).ToArray();
-        if (items.Any(item => item.State != "pending") || items.Select(item => item.Id).Distinct(StringComparer.Ordinal).Count() != items.Length)
+        if (items.Any(item => item.State is not ("pending" or "publicPending")) || items.Select(item => item.Id).Distinct(StringComparer.Ordinal).Count() != items.Length)
             throw new InvalidDataException("服务器待审列表包含重复或非待审核排序。");
         return items;
     }
@@ -103,7 +103,9 @@ internal sealed class ReviewApi : IDisposable
             catch (Exception ex) when (ex is MarketplaceException or InvalidDataException or IOException)
             { return new(current, Summary(current), images, false, "投稿图片无法完整读取或校验，已禁用通过；可填写原因退回作者。"); }
         }
-        return new(current, Summary(current), images, true, "投稿内容已读取。请人工检查文字与图片后决定是否上架。");
+        return new(current, Summary(current), images, true, current.State == "publicPending"
+            ? "已通过服务器文件安全校验并上架。请人工检查标题、简介和图片，选择保留或填写原因下架。"
+            : "投稿内容已读取。请人工检查标题、简介与图片后决定是否上架。");
     }
 
     internal async Task DecideAsync(ReviewSnapshot snapshot, bool approve, string reason, CancellationToken token)
@@ -113,7 +115,7 @@ internal sealed class ReviewApi : IDisposable
         if (!approve && (reason.Length == 0 || reason.Length > 4000))
             throw new InvalidDataException("退回原因不能为空，且不能超过 4000 个字符。");
         var current = (await ListAsync(token)).FirstOrDefault(item => item.Id == snapshot.Item.Id);
-        if (current is null || current.State != "pending" || current.ReviewToken != snapshot.Item.ReviewToken)
+        if (current is null || current.State != snapshot.Item.State || current.ReviewToken != snapshot.Item.ReviewToken)
             throw new InvalidOperationException("投稿状态或内容已变化，请刷新并重新查看后再审核。");
         var body = JsonSerializer.Serialize(new { approve, reason = approve ? "" : reason, expectedReviewToken = snapshot.Item.ReviewToken });
         using var response = await MutateAsync(HttpMethod.Post, "api/review/" + snapshot.Item.Id, body, token);
@@ -208,7 +210,7 @@ internal sealed class ReviewApi : IDisposable
 
     private static string StateLabel(string state) => state switch
     {
-        "draft" => "草稿", "pending" => "待审核", "approved" => "已上架",
+        "draft" => "草稿", "pending" => "待审核", "publicPending" => "已上架 · 待人工复审", "approved" => "已上架",
         "rejected" => "已退回", "withdrawn" => "已下架", _ => "未知状态"
     };
 

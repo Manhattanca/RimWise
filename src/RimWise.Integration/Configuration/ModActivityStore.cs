@@ -17,7 +17,7 @@ public sealed class ModActivityStore(string applicationDirectory)
     private StoredActivity? ReadStored()
     {
         var stored = file.Load();
-        if (stored is not null && (stored.SchemaVersion is not (1 or 2) || stored.Records is null))
+        if (stored is not null && (stored.SchemaVersion is not (1 or 2 or 3 or 4) || stored.Records is null))
             throw new InvalidDataException("近期模组记录版本不受支持。");
         return stored;
     }
@@ -29,7 +29,7 @@ public sealed class ModActivityStore(string applicationDirectory)
             .ToDictionary(item => Normalize(item.Key), item => item.Value, StringComparer.OrdinalIgnoreCase);
 
     public Dictionary<string, ModActivityRecord> Observe(IEnumerable<ModInstallation> installations, DateTimeOffset now,
-        IEnumerable<string>? scannedRoots = null)
+        IEnumerable<string>? scannedRoots = null, bool detectAdditions = true)
     {
         var stored = ReadStored();
         var records = Records(stored);
@@ -49,12 +49,22 @@ public sealed class ModActivityStore(string applicationDirectory)
             if (!records.TryGetValue(key, out var current))
             {
                 records[key] = new ModActivityRecord(key, now, now, observedWrite, observedWrite)
-                { AddedUtc = baselineRoots.Contains(Root(key)) ? now : null };
+                {
+                    AddedUtc = detectAdditions && baselineRoots.Contains(Root(key)) ? now : null,
+                    PendingAddition = !detectAdditions && baselineRoots.Contains(Root(key))
+                };
                 continue;
             }
 
             var lastUpdated = installation.LastUpdatedUtc ?? current.LastUpdatedUtc;
-            records[key] = current with { LastSeenUtc = now, LastUpdatedUtc = lastUpdated, LastObservedWriteUtc = observedWrite };
+            records[key] = current with
+            {
+                LastSeenUtc = now,
+                LastUpdatedUtc = lastUpdated,
+                LastObservedWriteUtc = observedWrite,
+                AddedUtc = current.AddedUtc ?? (detectAdditions && current.PendingAddition ? now : null),
+                PendingAddition = detectAdditions ? false : current.PendingAddition
+            };
         }
 
         if (records.Count > MaximumRecords)
@@ -62,7 +72,35 @@ public sealed class ModActivityStore(string applicationDirectory)
                 .ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
 
         baselineRoots.UnionWith(observedRoots);
-        file.Save(new StoredActivity(2, records, baselineRoots.ToArray()));
+        file.Save(new StoredActivity(4, records, baselineRoots.ToArray()));
+        return records;
+    }
+
+    /// <summary>Records versions only after RimWorld has actually been observed running with these mods enabled.</summary>
+    public Dictionary<string, ModActivityRecord> RecordGameUse(IEnumerable<ModInstallation> loadedMods, DateTimeOffset now)
+    {
+        var stored = ReadStored();
+        var records = Records(stored);
+        foreach (var mod in loadedMods.Where(mod => mod.Source != ModSource.Game && mod.Metadata is not null))
+        {
+            var key = Normalize(mod.Directory);
+            var version = mod.Metadata!.ReleaseVersion.Trim();
+            if (version.Length == 0 || !records.TryGetValue(key, out var current)) continue;
+
+            // A first observed launch establishes the baseline; later launches reveal a version change.
+            var changed = current.LastUsedVersion is { Length: > 0 } previous
+                && !string.Equals(previous, version, StringComparison.OrdinalIgnoreCase);
+            var updatedEnabled = changed ? now : current.UpdatedEnabledUtc;
+            if (!changed && updatedEnabled is { } enabled
+                && (enabled > now || now - enabled >= TimeSpan.FromDays(1))) updatedEnabled = null;
+            records[key] = current with
+            {
+                LastUsedVersion = version,
+                LastUsedUtc = now,
+                UpdatedEnabledUtc = updatedEnabled
+            };
+        }
+        file.Save(new StoredActivity(4, records, stored?.BaselineRoots));
         return records;
     }
 
@@ -81,4 +119,8 @@ public sealed record ModActivityRecord(string Directory, DateTimeOffset FirstSee
     DateTimeOffset LastUpdatedUtc, DateTimeOffset LastObservedWriteUtc)
 {
     public DateTimeOffset? AddedUtc { get; init; }
+    public string? LastUsedVersion { get; init; }
+    public DateTimeOffset? LastUsedUtc { get; init; }
+    public DateTimeOffset? UpdatedEnabledUtc { get; init; }
+    public bool PendingAddition { get; init; }
 }

@@ -45,7 +45,7 @@
                     </StackPanel>
                     <StackPanel Orientation="Horizontal">
                     <CheckBox x:Name="TokenLimitToggle" Content="限制 token 用量" VerticalAlignment="Center" />
-                    <TextBox x:Name="BudgetInput" Text="50000" Width="100" Margin="6,0" AutomationProperties.Name="token 用量上限" IsEnabled="{Binding IsChecked, ElementName=TokenLimitToggle}" />
+                    <TextBox x:Name="BudgetInput" Text="500000" Width="100" Margin="6,0" AutomationProperties.Name="token 用量上限" IsEnabled="{Binding IsChecked, ElementName=TokenLimitToggle}" />
                     </StackPanel>
                 </WrapPanel>
             </Grid></ScrollViewer>

@@ -271,6 +271,8 @@ internal sealed class ReviewWindow : Form
             metadata.Text = loaded.Text;
             imageCaption.Text = loaded.Images.Count == 0 ? "上传图片 · 未上传图片（允许提交）" : $"上传图片 · {loaded.Images.Count} 张 · 双击图片放大查看";
             snapshot = loaded;
+            approve.Text = loaded.Item.State == "publicPending" ? "保留上架" : "通过并上架";
+            reject.Text = loaded.Item.State == "publicPending" ? "填写原因并下架" : "退回修改";
         }
         catch { ClearImages(); snapshot = loaded with { Supported = false, Warning = "图片无法完整解码，已禁用通过。" }; text.Text = loaded.Text; }
         SetControls();
@@ -302,7 +304,9 @@ internal sealed class ReviewWindow : Form
 
     private async Task FinishDecisionAsync(ReviewSnapshot current, bool approved, CancellationToken token)
     {
-        confirmedOutcome = approved ? "服务器已确认通过并上架。" : "服务器已确认退回投稿，原因已发送给作者。";
+        confirmedOutcome = current.Item.State == "publicPending"
+            ? (approved ? "已完成复审，保留上架。" : "该版本已下架，退回原因已保存并将通知作者。")
+            : (approved ? "服务器已确认通过并上架。" : "服务器已确认退回投稿，原因已保存。");
         snapshot = null; status.Text = text.Text = confirmedOutcome;
         imageCaption.Text = "上传图片 · 投稿已处理";
         contentTitle.Text = current.Item.Title;
@@ -316,7 +320,8 @@ internal sealed class ReviewWindow : Form
                     list.Items.Remove(item);
             }
             finally { loadingList = false; }
-            Notify(approved ? "排序已通过审核" : "投稿已退回", current.Item.Title + (approved ? " 已上架。" : " 已退回修改。"));
+            Notify(current.Item.State == "publicPending" ? (approved ? "已保留上架" : "排序已下架")
+                : approved ? "排序已通过审核" : "投稿已退回", current.Item.Title + " · " + confirmedOutcome);
             await CheckAsync(token);
             status.Text = confirmedOutcome;
         }

@@ -30,7 +30,7 @@ public partial class AiSortingWindow
     internal MaintenanceLimits ReadMaintenanceLimits()
     {
         var attempts = 5;
-        var budget = 50_000;
+        var budget = 500_000;
         if (AttemptLimitToggle.IsChecked == true && (!int.TryParse(AttemptsInput.Text, out attempts) || attempts < 1))
             throw new ArgumentException("测试次数限制必须是大于零的整数。");
         if (TokenLimitToggle.IsChecked == true && (!int.TryParse(BudgetInput.Text, out budget) || budget < 100))
@@ -410,8 +410,8 @@ public partial class AiSortingWindow
             .Concat(result.Maintenance.ConflictApprovals.Select(a=>"已记录移出排序："+string.Join("、",a.RemovedIds.Select(Name))+"（安装文件保留）"))
             .Concat(result.Maintenance.TrialExclusions.Select(t=>$"第 {t.Attempt} 轮" + (t.ReadFailureRemoval ? "读取异常定向排除：" : "临时试排除：")
                 + string.Join("、",t.RemovedIds.Select(Name))
-                + (t.ReadFailureRemoval ? "。" + (result.CandidateApplied || result.LastOrderKept
-                    ? MetadataReadFailureTrials.ReadFailureRemovalReason : "读取失败且本轮游戏报错有关联；仅为排除测试记录，尚未保存剔除。安装文件保留。") : "")))
+                + (t.ReadFailureRemoval ? "。" + MetadataReadFailureTrials.RemovalReason(t)
+                    + (result.CandidateApplied || result.LastOrderKept ? "" : "；仅为排除测试记录，尚未保存剔除。") : "")))
             .Concat(installationNotices).ToArray();
         SummaryText.Text=result.CandidateApplied && result.Maintenance.ExistingErrorsOnly ? "新增 Mod 已定位并保存；完整对照测试仅重现已有错误。原有红字仍然存在，并非全部无红。"
             : result.CandidateApplied && result.Maintenance.HasVulkanConfigurationWarning ? "已排序完成并保存。除已忽略的 Vulkan 配置读取错误外，本轮地图生成与短时运行测试未发现其他错误；未覆盖游戏内全部内容。"
@@ -450,6 +450,29 @@ public partial class AiSortingWindow
 
     internal void ShowTerminalNotice(AutomaticMaintenanceResult result)
     {
+        var readFailureOnlySaved = result.CandidateApplied
+            && result.Maintenance.TrialDecisionRecorded && result.Maintenance.TrialRemovalsApproved
+            && result.Maintenance.TrialExclusions.Count > 0
+            && result.Maintenance.TrialExclusions.All(t => t.ReadFailureRemoval);
+        if (readFailureOnlySaved && !trialDecisionShown)
+        {
+            var rows = result.Maintenance.TrialExclusions.SelectMany(t =>
+            {
+                var reason = MetadataReadFailureTrials.RemovalReason(t);
+                var treatment = t.ReadFailureUnattributed ? "红字未归因 · 疑似损坏" : "红字关联 · 移除";
+                return new[] { new TrialRemovalRow(ResolveConflictRow(t.SelectedId), treatment, reason) }
+                    .Concat(t.RemovedIds.Where(id => !id.Equals(t.SelectedId, StringComparison.OrdinalIgnoreCase))
+                        .Select(id => new TrialRemovalRow(ResolveConflictRow(id), "连带依赖项 · 移除",
+                            "该项随关联的读取异常试验一并移出；不代表已确认报错原因。安装文件保留。")));
+            }).GroupBy(r => r.Mod.PackageId, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First()).OrderBy(r => r.Mod.Index == 0 ? int.MaxValue : r.Mod.Index).ToArray();
+            DiagnosticEventLog.Current?.Record("automatic-sorting", "read-failure-result", "post-save result window");
+            new TrialExclusionWindow(rows, result.Maintenance.HasWarnings, editor.ShowModBadgeIcons,
+                result.Maintenance.ExistingErrorsOnly, result.Maintenance.HasVulkanConfigurationWarning,
+                readFailuresOnlyResult: true) { Owner = DialogOwner }.ShowDialog();
+            trialDecisionShown = true;
+            return;
+        }
         var notice = TerminalNotice(result, trialDecisionShown,
             id => ModDisplayName.Resolve(editor.CurrentCatalogue, editor.CatalogueVersion, id));
         if (notice is null) return;
@@ -468,8 +491,8 @@ public partial class AiSortingWindow
         name ??= id => id;
         var saved = result.CandidateApplied || result.LastOrderKept;
         return "\n\n读取异常处理：\n" + string.Join("\n\n", trials.Select(t => name(t.SelectedId)
-            + "：" + (saved ? MetadataReadFailureTrials.ReadFailureRemovalReason
-                : "排序软件读取失败，且本轮游戏报错与该模组有关，已作定向排除测试；尚未保存剔除，当前排序请以恢复记录为准。安装文件保留。")
+            + "：" + (saved ? MetadataReadFailureTrials.RemovalReason(t)
+                : MetadataReadFailureTrials.RemovalReason(t) + "；已作定向排除测试，尚未保存剔除，当前排序请以恢复记录为准。")
             + (t.RemovedIds.Length > 1 ? "\n连带依赖项：" + string.Join("、", t.RemovedIds
                 .Where(id => !id.Equals(t.SelectedId, StringComparison.OrdinalIgnoreCase)).Select(name)) : "")));
     }
@@ -527,27 +550,41 @@ public partial class AiSortingWindow
     private Task<bool> ConfirmTrialsAsync(MaintenanceResult result, CancellationToken token)
     {
         if (closed || token.IsCancellationRequested) return Task.FromResult(false);
+        var readFailures = result.TrialExclusions.Where(t => t.ReadFailureRemoval).ToArray();
         var ordinaryTrials = result.TrialExclusions.Where(t => !t.ReadFailureRemoval).ToArray();
         var ids = ordinaryTrials.SelectMany(t => t.RemovedIds).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var selected = ordinaryTrials.Select(t => t.SelectedId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var rows = ids.Select(id =>
         {
             return new TrialRemovalRow(ResolveConflictRow(id), selected.Contains(id) ? "试排除项" : "连带依赖项");
-        }).OrderBy(r => r.Mod.Index == 0 ? int.MaxValue : r.Mod.Index).ToArray();
+        }).ToList();
+        foreach (var trial in readFailures)
+        {
+            var reason = MetadataReadFailureTrials.RemovalReason(trial);
+            var treatment = trial.ReadFailureUnattributed ? "红字未归因 · 疑似损坏" : "红字关联 · 移除";
+            rows.Add(new(ResolveConflictRow(trial.SelectedId), treatment, reason));
+            rows.AddRange(trial.RemovedIds.Where(id => !id.Equals(trial.SelectedId, StringComparison.OrdinalIgnoreCase))
+                .Select(id => new TrialRemovalRow(ResolveConflictRow(id), "连带依赖项 · 移除",
+                    "该项随关联的读取异常试验一并移出；不代表已确认报错原因。安装文件保留。")));
+        }
+        rows = rows.GroupBy(r => r.Mod.PackageId, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.FirstOrDefault(r => r.Details is not null) ?? g.First())
+            .OrderBy(r => r.Mod.Index == 0 ? int.MaxValue : r.Mod.Index).ToList();
+        var readFailuresOnlyResult = readFailures.Length > 0 && ordinaryTrials.Length == 0
+            && result.TrialDecisionRecorded && result.TrialRemovalsApproved;
         var dialog = new TrialExclusionWindow(rows, result.HasWarnings, editor.ShowModBadgeIcons, result.ExistingErrorsOnly,
-            result.HasVulkanConfigurationWarning) { Owner = DialogOwner };
-        var readFailures = result.TrialExclusions.Where(t => t.ReadFailureRemoval).ToArray();
-        if (readFailures.Length > 0)
-            dialog.ChoiceText.Text += "\n读取失败且本轮游戏关联报错的项按安全策略单独剔除，不受此处普通试排除选择影响："
-                + string.Join("、", readFailures.Select(t => ModDisplayName.Resolve(editor.CurrentCatalogue, editor.CatalogueVersion, t.SelectedId)));
+            result.HasVulkanConfigurationWarning, readFailuresOnlyResult) { Owner = DialogOwner };
+        if (readFailures.Length > 0 && ordinaryTrials.Length > 0)
+            dialog.ChoiceText.Text += "\n“红字关联”和“红字未归因”项均按策略移出，不受下方普通试排除选择影响；这些记录不代表已确认报错原因，安装文件保留。";
         using var registration = token.Register(() => Dispatcher.BeginInvoke(new Action(() =>
         {
             if (dialog.IsVisible) dialog.Close();
         })));
         var remove = dialog.ShowDialog() == true;
         trialDecisionShown = true;
-        DiagnosticEventLog.Current?.Record("automatic-sorting", "removal-decision", $"remove={remove}; packages={string.Join(',', ids)}");
-        return Task.FromResult(remove);
+        DiagnosticEventLog.Current?.Record("automatic-sorting", readFailuresOnlyResult ? "read-failure-result" : "removal-decision",
+            $"remove={remove}; packages={string.Join(',', ids)}; readFailures={readFailures.Length}");
+        return Task.FromResult(readFailuresOnlyResult || remove);
     }
 
     private LoadOrderRow ResolveConflictRow(string id)
@@ -563,7 +600,7 @@ public partial class AiSortingWindow
     {
         string Name(string id) => ModDisplayName.Resolve(editor.CurrentCatalogue, editor.CatalogueVersion, id);
         return string.Join("\n\n", result.TrialExclusions.Select(t => $"第 {t.Attempt} 轮：" + Name(t.SelectedId)
-            + (t.ReadFailureRemoval ? "\n" + MetadataReadFailureTrials.ReadFailureRemovalReason : "")
+            + (t.ReadFailureRemoval ? "\n" + MetadataReadFailureTrials.RemovalReason(t) : "")
             + (t.RemovedIds.Length > 1 ? "\n连带依赖项：" + string.Join("、", t.RemovedIds.Where(id => id != t.SelectedId).Select(Name)) : "")));
     }
 }

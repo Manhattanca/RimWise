@@ -100,7 +100,11 @@ public partial class AiSortingWindow
     private void RecordMetadataReadNotices()
     {
         var added = new List<string>();
-        foreach (var row in editor.ScanIssues.Where(i => i.Diagnostic.Code == "MetadataUnreadable"))
+        var activeInstallations = editor.Rows.SelectMany(row => row.Match?.Candidates ?? [])
+            .Select(mod => mod.Directory).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var activeReadIssues = editor.ScanIssues.Where(row => row.Diagnostic.Code == "MetadataUnreadable"
+            && activeInstallations.Contains(row.Diagnostic.Location)).ToArray();
+        foreach (var row in activeReadIssues)
         {
             var issue = row.Diagnostic;
             var notice = "模组读取异常（不阻断自动排序）：" + issue.Message
@@ -114,7 +118,7 @@ public partial class AiSortingWindow
         }
         if (added.Count == 0) return;
         MetadataReadWarning.Visibility = System.Windows.Visibility.Visible;
-        MetadataReadWarningText.Text = $"检测到 {editor.ScanIssues.Count(i => i.Diagnostic.Code == "MetadataUnreadable")} 项模组读取异常。"
+        MetadataReadWarningText.Text = $"检测到 {activeReadIssues.Length} 项当前排序模组读取异常。"
             + (IsOfflineMode ? "离线排序继续并保留异常项；本模式不进行游戏测试，也不会据此剔除模组。"
                 : "自动排序继续；异常项先参加游戏测试，仅在本轮红字有关联时定向排除。")
             + "请检查对应模组，详细原因已记录在下方回报中。";

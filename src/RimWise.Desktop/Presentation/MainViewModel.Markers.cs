@@ -178,12 +178,27 @@ public sealed partial class MainViewModel
         row.SetActivity(IsRecent(record?.AddedUtc), IsUpdated(record), record?.AddedUtc, UpdateTime(record));
     }
 
+    internal void ApplyActivityRecords(IReadOnlyDictionary<string, ModActivityRecord> records)
+    {
+        activity = records.ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
+        ApplyMarkerState();
+    }
+
     private static DateTimeOffset? UpdateTime(ModActivityRecord? record) => record is not null
         && record.LastUpdatedUtc > DateTimeOffset.MinValue ? record.LastUpdatedUtc : null;
 
-    private static bool IsUpdated(ModActivityRecord? record) => IsRecent(UpdateTime(record))
-        && (record?.AddedUtc is null || record.LastUpdatedUtc > record.AddedUtc);
+    private static bool IsUpdated(ModActivityRecord? record)
+    {
+        if (UpdateTime(record) is not { } updated || record is null) return false;
+        // Until RimWorld has been observed using the mod, keep its last-updated date available.
+        if (record.LastUsedUtc is null)
+            return record.AddedUtc is null || updated > record.AddedUtc;
+        return record.UpdatedEnabledUtc is { } enabled && enabled <= DateTimeOffset.UtcNow
+            && DateTimeOffset.UtcNow - enabled < TimeSpan.FromDays(1);
+    }
 
+    // Additions are a local-day notice: restarts during that day do not consume the notice.
     private static bool IsRecent(DateTimeOffset? value) => value is { } timestamp
-        && timestamp >= DateTimeOffset.UtcNow.Subtract(TimeSpan.FromDays(30)) && timestamp <= DateTimeOffset.UtcNow;
+        && timestamp <= DateTimeOffset.UtcNow
+        && timestamp.ToLocalTime().Date == DateTimeOffset.Now.Date;
 }

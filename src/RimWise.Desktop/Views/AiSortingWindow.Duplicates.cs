@@ -67,8 +67,10 @@ public partial class AiSortingWindow
         var revision = editor.ContentRevision;
         var previous = editor.CurrentCatalogue;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, ownerLifetime);
-        var scan = await Task.Run(() => new ModScanner().Scan(paths, linked.Token, inspectContent: false,
-            previousCatalogue: previous), linked.Token);
+        var order = editor.Rows.Select(row => row.PackageId).ToArray();
+        var scan = previous is null
+            ? await Task.Run(() => new ModScanner().Scan(paths, linked.Token, inspectContent: false), linked.Token)
+            : await Task.Run(() => new ModScanner().RefreshCurrentOrder(paths, order, previous, linked.Token), linked.Token);
         linked.Token.ThrowIfCancellationRequested();
         if (closed || revision != editor.ContentRevision || paths != gamePaths() || !ReferenceEquals(previous, editor.CurrentCatalogue))
             throw new InvalidOperationException("排序或路径已改变，请返回后重新开始。");

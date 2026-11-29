@@ -1,5 +1,5 @@
 {
-  "Version": "0.8.2",
+  "Version": "0.9.0",
   "Purpose": "MIT source snapshot; third-party components retain their own licenses",
   "Excluded": [
     "Personal data and credentials",
@@ -146,7 +146,7 @@
     },
     {
       "Path": "packaging/README.preview.md",
-      "Sha256": "60f6d6e0e94c2c229a2640cb9891852dd8234abadc7c0ea53589d6203c8af2b2"
+      "Sha256": "fe33b3ea890baca700b54f6273e821329e03144d89cb4dacb84dd43bed9f4ec5"
     },
     {
       "Path": "packaging/RimWise.iss",
@@ -278,27 +278,31 @@
     },
     {
       "Path": "src/RimWise.Desktop/AiSortingSmokeCheck.cs",
-      "Sha256": "bf96e9589f5aa1a45624df40bbd832f87b3325ad6299e330c05e70bce5484d1b"
+      "Sha256": "d403b45d58576964b051c07a299e46c97ed972dd7e8754f0a1ece2641dcbd66b"
     },
     {
       "Path": "src/RimWise.Desktop/AiUiSmokeCheck.cs",
-      "Sha256": "42c6a39617387c063603c3f5c5b6c31743903ba3e4455466417651629cd15bb0"
+      "Sha256": "dd9dc88bbb78132ffddb2faab66c45a5d7e922103422f7790da8556078e55551"
     },
     {
       "Path": "src/RimWise.Desktop/App.xaml",
-      "Sha256": "bf4bc031cd16ff90a4d2ac3650481c929225402bf1d019e6143f62942731aa8e"
+      "Sha256": "19872ffd08d9b0f8bede90ddc1162019f9962df38c532dcdb9d68ed19a069bd2"
     },
     {
       "Path": "src/RimWise.Desktop/App.xaml.cs",
-      "Sha256": "4360d9cf3c58e436b5154201dc502133503740f5a0b2d3c0dc8f24b90cdd9381"
+      "Sha256": "ace98d0ba556ca636742dd7377e10bc56101f2e6a11d1497717467cff64502cf"
     },
     {
       "Path": "src/RimWise.Desktop/AppearanceDirectEditSmokeChecks.cs",
-      "Sha256": "58e1386e2fbe8b8db7c3beab381f881ea42535b9ecf2d8499eb31a3874585cf3"
+      "Sha256": "ad69ce1541139bf5d604c00395724495f4c7c324cc74671687da29e0165ecb6c"
+    },
+    {
+      "Path": "src/RimWise.Desktop/AppearancePresetSmokeCheck.cs",
+      "Sha256": "34417c18077ec13b46fdd269636ba5a0d3680a3c4eee51c527650b091fec8417"
     },
     {
       "Path": "src/RimWise.Desktop/AppearanceSmokeCheck.cs",
-      "Sha256": "90a1198a6e33a84b67e31529eee2954d8398a388c92903c1b32d29654f3b0c2e"
+      "Sha256": "6870b787a8220234f475e2f9f1af276439b80bb6a6ae2041f527146c536f5724"
     },
     {
       "Path": "src/RimWise.Desktop/AppearanceSurfaceSmokeChecks.cs",
@@ -318,11 +322,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/AutomaticSortingPreferencesSmokeCheck.cs",
-      "Sha256": "36e494578b45b9c6b31fd9cb8eb8acbaab232a4f4b2ee0e3e14d7c8f1dd60ba4"
+      "Sha256": "590ddb22fac185f2e6c845637a57e1e5ff126a266dfb50a8bfa5cd939aeac224"
     },
     {
       "Path": "src/RimWise.Desktop/AvailableSortingSmokeCheck.cs",
-      "Sha256": "227222ee70993120b3ece4c0488b6eae9c9a4956cac5abe076a3829dfc53290c"
+      "Sha256": "e63b9a2261277f2d2452ff692ea4f8ea6152927e72364b688e1de41a450f53e0"
     },
     {
       "Path": "src/RimWise.Desktop/BatchEditingSmokeCheck.cs",
@@ -330,7 +334,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/ClearAndActionSmokeCheck.cs",
-      "Sha256": "ee4b262c5f2a8dc9d0c4e3e3e943a7a4f98d4b4346abd7838d93cd201a7a2db9"
+      "Sha256": "eb46ddd548465d3001725a26ac13485b0a418d1e2c7644c2ea017baca8dc5057"
     },
     {
       "Path": "src/RimWise.Desktop/DetailsSmokeCheck.cs",
@@ -338,7 +342,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/DiagnosticExportSmokeCheck.cs",
-      "Sha256": "b476ee8cf18d72ba24b028935fc421ac534a8627c55df4092e70da269220a6a2"
+      "Sha256": "c25828eb2f18d40f538246ec66c9715037c052e6b50c26e95cd3cd8d26b1831c"
     },
     {
       "Path": "src/RimWise.Desktop/DiagnosticsSmokeCheck.cs",
@@ -354,23 +358,35 @@
     },
     {
       "Path": "src/RimWise.Desktop/GameLogUiSmokeCheck.cs",
-      "Sha256": "66467eeb62f8ffec6b340f843aad63ead6d6f05154b263c2088e6832ef153468"
+      "Sha256": "f8badbc93375c5bc790f917f601931655edb1b4af9ff378cea1b868856b5d47a"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Guide/Assets/import-before.png",
+      "Sha256": "d6570146d4f145fd48fd78d75eb9e46fc26b7085adba62f8b7040dea8f8bd432"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Guide/Assets/import-selected.png",
+      "Sha256": "e1e8cd46e007d7e31af1aa792c80efa9e94d1d3d3583925fb351be1cd40813cc"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Guide/ImportPicker.xaml",
+      "Sha256": "7b3378325038092fdc1c2c23ca59e539082d7a2a9ee1d61a6a001fbc991a4508"
     },
     {
       "Path": "src/RimWise.Desktop/HistoryAndSaveSmokeCheck.cs",
-      "Sha256": "1900f81b6bf3b5b4cb6a3bdf713d227336dc4f4cb650ef5fc1e602c2078e7252"
+      "Sha256": "d3605373d3506c4ea8f6b429607c145695760ac528abb80707ff16d2f0ad6a2d"
     },
     {
       "Path": "src/RimWise.Desktop/ImportAndThumbnailSmokeCheck.cs",
-      "Sha256": "ac49ba63019334bbff27ae5751459f37709fafe5a38f3be15113bd9dec06079f"
+      "Sha256": "265e92b6ae48f9216b12901a0f568489f86e2389949f7e31f07f89767150af84"
     },
     {
       "Path": "src/RimWise.Desktop/InteractionMotionSmokeCheck.cs",
-      "Sha256": "84fae6682a20cdf89e3737a05aefc4e50a1c613b5a4632cad47d7ed0ce1905bf"
+      "Sha256": "d6d94005665c03660354acbe0f25170871dc1aaadd346b98072f7940627da6b2"
     },
     {
       "Path": "src/RimWise.Desktop/ListDisplaySmokeCheck.cs",
-      "Sha256": "02c07ea077aa9ce5b3adec9cbcf4e8d1e99ddc49d6efe8bd89cff1def0649c6a"
+      "Sha256": "20ded18be22c3dda243ec405f842a4d7310c830a143c1412f2409c483ebe4747"
     },
     {
       "Path": "src/RimWise.Desktop/LocalMarketClientSmokeCheck.cs",
@@ -378,15 +394,15 @@
     },
     {
       "Path": "src/RimWise.Desktop/MainPanelWorkflowSmokeCheck.cs",
-      "Sha256": "0575315e92cbfd2e346e96c04130b87dcb0ab9672fc5d55fe40ed2ac8a7684d9"
+      "Sha256": "ba35bd56752b0810c67c274dc6a5fd73f2350433e315bb270bf807f74010c40b"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.Activity.cs",
-      "Sha256": "f8e5221d7065c043b017a5412bc309c2c996f1dd0e3101bf5698cf70b52240f0"
+      "Sha256": "132fb362d400f9f737e2fc035dba4e4137253909fc58547cc43d2470e2bfb975"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.Ai.cs",
-      "Sha256": "ab7eced5375e6af0ec885254bce5c9fcd0f8f9d4712f0dcad1070fe2300bf16d"
+      "Sha256": "e8ed828a6808b4e7361767ebc7f9ff575d14f117e4d2e38a4d5b4236a837aaf0"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.Appearance.cs",
@@ -410,7 +426,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.Diagnostics.cs",
-      "Sha256": "45dd18d70b3b6ff74625265cb7c0d440c0d4fd4e5295e6a88fa4f683adcb519a"
+      "Sha256": "ecfb5f2991a27db180a090797b5a5a70b33857ffcacd50bcebc9b64f98195303"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.Files.cs",
@@ -418,7 +434,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.GameLog.cs",
-      "Sha256": "7f74154366664f8782cca49e7739a416aa7bd79d1a2a1080e010d4a073b49bb2"
+      "Sha256": "1aecd8a9fa6539197dc06cc3822dc66d801d84a83542e80677aefbc1ff326da1"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.GameSave.cs",
@@ -426,35 +442,39 @@
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.GameTools.cs",
-      "Sha256": "9a2dc8eb33306a8a726ca716505f7ec8797fd3a7bfcc3c7c193acf3c7b922ad9"
+      "Sha256": "a6bb5e454bc609e858e7b8438e477c3dff24f74566f7a7b520103bc8416088d2"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.Import.cs",
-      "Sha256": "ce9870ee30dd921d184125fa256615ffaaf54230a9e904b1d608c2b548091988"
+      "Sha256": "140cd43e4678cae8a7b36a71f68c7f256a2fd1110fa8a47e601c8de7a705ad11"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.ListDisplay.cs",
-      "Sha256": "114a2bf4ef38880f329da650e1e5f677341ffe20b4fccba5352cbe3cc0a08d75"
+      "Sha256": "54bb813c8d7a61138a0d94246f227c284e4389973121492db4f5ece58d1ccad1"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.Markers.cs",
-      "Sha256": "8dff90399c29f1993986c3542cc82dc22709d45be02d58817616d97487e95024"
+      "Sha256": "6e01680370c909c4f97b6c8a50cb96d14a100d704e0f68d0ac8f767db3c078cc"
+    },
+    {
+      "Path": "src/RimWise.Desktop/MainWindow.MarketNotices.cs",
+      "Sha256": "390c8a67b594f51cd4b18f47fe94a6602bb503afd9b4dceab8a830b253cbd0bc"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.Marketplace.Apply.cs",
-      "Sha256": "43a75d34076f0313c873105038895a41377189b0b8b5e2be12513719351dcb74"
+      "Sha256": "f804423eaa869b7238aa8477bd4e606dac014f557f7f5233fb61dfcbda175306"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.Marketplace.cs",
-      "Sha256": "b174aa7d427fe1ed88c32bba23c52e819b6e10edebc9e34a31b3cda9e4c44897"
+      "Sha256": "4de9d73d29e4594aecc202bb7def874c1213eb6fcbfa963b8dc0d35f0139b33b"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.Marketplace.Notifications.cs",
-      "Sha256": "4904ed1ece652d57c368213069883a18caf7d6624540442fc3d026e6dbc02447"
+      "Sha256": "e15a8aec0cc26bc0cbc73811c8ae3c50c65f2d91be18ac814701ef10cec1551f"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.ModInteraction.cs",
-      "Sha256": "91311e551c63a94e56f2dc936944d021c81db0e0090573ddb2ca033d30d8d0bc"
+      "Sha256": "2425e71f31390f32d79fdd530aeb4d1a9c7cebdd2c450ca3362051d8040fdfe6"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.Recovery.cs",
@@ -474,11 +494,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.xaml",
-      "Sha256": "8a4322cbcd353d22e4c7892e36ffd2a42863da16d85eaaa3a4af514e6e309f73"
+      "Sha256": "e1dfc1e4eca5e610626b0ba4ce925aae98525b0154055f30c4ccc967403a40ff"
     },
     {
       "Path": "src/RimWise.Desktop/MainWindow.xaml.cs",
-      "Sha256": "b28e483c4b191c2cc48c0726a1c5a1fee5885325ecea39dae643f5c516817aff"
+      "Sha256": "a30d842a8c79f5b014b6e12ece68b8ed2b05b17f08d97c868efb28601f35e118"
     },
     {
       "Path": "src/RimWise.Desktop/MarkerSmokeCheck.cs",
@@ -486,7 +506,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/MarketplaceApplySmokeCheck.cs",
-      "Sha256": "851462645c9c0c2ee698c2d699fc64778e3b64f6783602e2824d05ba6a7c6b55"
+      "Sha256": "07ac49aa3433efd03333b28e901ca50a180c69c21ff35229dd2c034e2ccd7563"
     },
     {
       "Path": "src/RimWise.Desktop/MarketplacePublishSmokeCheck.cs",
@@ -494,7 +514,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/MarketplaceSmokeCheck.cs",
-      "Sha256": "0707984d1329ab841679851df4ebff6ddbcf76c7d70fe681dce3497d90bdbf08"
+      "Sha256": "a9a5bc07d47ff21efeb4e698b622ddab206bcdb2dde3ba46455150476cc6363f"
     },
     {
       "Path": "src/RimWise.Desktop/MessageDialogSmokeCheck.cs",
@@ -510,7 +530,15 @@
     },
     {
       "Path": "src/RimWise.Desktop/ModListLayoutSmokeCheck.cs",
-      "Sha256": "c3b15a28790acc29cf25a410dbadc51ff206b36ecd8edc7e7da5ad7a15d235aa"
+      "Sha256": "9f058d0ef03dff8d4daed33d44b13402d0105fd7eb792f3fc665c90224a0b43c"
+    },
+    {
+      "Path": "src/RimWise.Desktop/ModThumbMotionSmokeCheck.cs",
+      "Sha256": "5d3ba783ad60baae76032f2fc3d8f870ae1b4678ff39b0be7db28eaa0d110b98"
+    },
+    {
+      "Path": "src/RimWise.Desktop/ModWheelMotionSmokeCheck.cs",
+      "Sha256": "1c9c96b3a6e4395c35ea58360d00c9ab224dbcedd9fff00a228dce4cf5e10a5b"
     },
     {
       "Path": "src/RimWise.Desktop/MotionPolishSmokeCheck.cs",
@@ -538,11 +566,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/GameContentNames.cs",
-      "Sha256": "4de60d0f9791864bcd2b5fb218cf6456e963de11aac7266ff6977007cf66e045"
+      "Sha256": "7382bae8179f83fef7a78fc3d30667b24d0d4009076f3db5ebc38029cd45f867"
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/LoadOrderRow.cs",
-      "Sha256": "a819984bbd859e2dc72acea0a446f865908801ad3570548b1525809e9f97b9dc"
+      "Sha256": "6db4007bf8faea16b896223f999bddd6339a50a4ab2f9573721c8099d28779b6"
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/MainViewModel.AiExecution.cs",
@@ -550,7 +578,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/MainViewModel.AvailableSorting.cs",
-      "Sha256": "3f73c1a096f40dfa53d1c6d8b5f28aa0369afb9f94a1f2cf3935115a3cf28458"
+      "Sha256": "bfd11ef87d85755ba5d7b800bd7dbce800640297ab6fadc8b0f62a5f3b3cd3f6"
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/MainViewModel.BatchEditing.cs",
@@ -558,7 +586,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/MainViewModel.Catalogue.cs",
-      "Sha256": "5158f59c5dfa41d707bc33e23b0b69370cc043b3cd0fb289de1c6cb127808d5a"
+      "Sha256": "f3aa8396b54805df864a6a51ba901ada8a31760fe9095082fe782936ebab1f81"
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/MainViewModel.ColorRetention.cs",
@@ -578,7 +606,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/MainViewModel.Diagnostics.cs",
-      "Sha256": "c0fd2ba12432b913a67e0d963505574d4398413171e271793e2ddaf4415461da"
+      "Sha256": "d834f2216815085b138b651a025f25197292642183404e570d79a5a0c861de02"
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/MainViewModel.DiagnosticSnapshot.cs",
@@ -606,7 +634,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/MainViewModel.Markers.cs",
-      "Sha256": "d333ca5eb2b52a3c6409ff83813eea2d12be24d78ab1688f77bd4544e701fcad"
+      "Sha256": "d98f9d133b1da0e2056eca0212e8e8f30fd88df1ee599aeed4432e20950ffb97"
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/MainViewModel.OrderEditing.cs",
@@ -634,11 +662,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/ModDisplay.cs",
-      "Sha256": "1aba5798faf7b30831cb523ddbc493d1a144be8f5edf0dd00812cae20017748d"
+      "Sha256": "f2afa3d19258dbbe5ab970404a9e33312d5bb6d0613eb159d354c35e52b6ea84"
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/ModDragPreview.cs",
-      "Sha256": "afd36a1168b286339806f9076657d99672b32ede2a948a824ec16f8c64311f57"
+      "Sha256": "1939f98ace743bed91c52dfe70b4a8030b049a2c35922a2a83955d0446a7844f"
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/ModScrollInteraction.cs",
@@ -646,7 +674,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/ModThumbnail.cs",
-      "Sha256": "d2ad4ffb3b59c37bd6c620f53d2dc59da67c1fe05a0a1c2d937fa1174d523fe0"
+      "Sha256": "730215b135896763077bb96be00ad31d70dde0a35f599f97ae1b0299afc9227f"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Presentation/ModWheelMotion.cs",
+      "Sha256": "0390269e641c6e25be03ac75ff9989f132a1d993aaa656c6fbe858730207942c"
     },
     {
       "Path": "src/RimWise.Desktop/Presentation/ObservableObject.cs",
@@ -666,11 +698,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/PriorityFixSmokeCheck.cs",
-      "Sha256": "0496f12d92cb82d60746f2752a89055271d4528689e9e14cd9f56c0b28dc718f"
+      "Sha256": "dd88742394df0ce5036f8a14c189fba1483566b1e849c66952f10a64fd410a1f"
     },
     {
       "Path": "src/RimWise.Desktop/PrototypeSmokeCheck.cs",
-      "Sha256": "a295e5f0454e5a4f05c6b3ab34ee8c8934f69f182bdd14bac86d0f818a30294a"
+      "Sha256": "5f61ff0abf81318a7ffe270c217eae51117c4d590dfd61f2a299590ec3f93a14"
     },
     {
       "Path": "src/RimWise.Desktop/ReleaseNotesSmokeChecks.cs",
@@ -698,7 +730,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/Resources/ModPresentation.xaml",
-      "Sha256": "dd371b141c7e68f6da9898542471e7aec13b5f28ca2780ddf80c61e1ba0837a7"
+      "Sha256": "4a68e49dd057ff2afdc80709f2400e678563cce8a36e7b7d809402e66811a8d8"
     },
     {
       "Path": "src/RimWise.Desktop/Resources/Pinyin/characters.tsv",
@@ -718,11 +750,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/RimWise.Desktop.csproj",
-      "Sha256": "e4a9977777a4a951867e1e6da7376023754b9c928e8f5f4d5b3399d4454ca037"
+      "Sha256": "eeb1fa3af019b9b7a244684ff8efc80a11ba5bbda202f019b089ff775051226b"
     },
     {
       "Path": "src/RimWise.Desktop/RuntimeUiSmokeCheck.cs",
-      "Sha256": "dde13aab09a2a92e5336c98ed1879627c1d5103c56e6aae29ffca2cc27cc58f7"
+      "Sha256": "b88e52f963017f45284da02aded653cdbe5c2ec603eef2a34d824341c14becca"
     },
     {
       "Path": "src/RimWise.Desktop/Samples/ModsConfig.xml",
@@ -734,7 +766,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/SecondaryWindowSmokeCheck.cs",
-      "Sha256": "50bd9a3d71059c643110b2f7342c9f3a20a9bc230d0eada4eae6a09aa65e05f8"
+      "Sha256": "2be52c4c7b8992b8f3458bc452d0bed7a6499d78e681d6625f543d0f23f5c153"
     },
     {
       "Path": "src/RimWise.Desktop/SelectionMotionSmokeCheck.cs",
@@ -762,11 +794,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/Services/AppearanceControlRegistry.cs",
-      "Sha256": "e6f33d0dd1e52221624e1ba93f7f98cbf6b566c9e4b45759ba525bef8cb62f4f"
+      "Sha256": "2aef5c40b8c5a9a441e81dfa398f515200449437147cdc276a328bf4034ef9cb"
     },
     {
       "Path": "src/RimWise.Desktop/Services/AppearanceEditorChrome.cs",
-      "Sha256": "541205707e2e769f909ae2e33c4d225e448bd51f335ee6f7619f8a68f1774e70"
+      "Sha256": "d8863bd4cbc4a8b48177cc91e837eef47933cbb5774a692c6f5f71664dfa94dc"
     },
     {
       "Path": "src/RimWise.Desktop/Services/AppearanceImage.cs",
@@ -774,7 +806,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/Services/AppearancePage.cs",
-      "Sha256": "4fd5c7e85946d3ebe5b28d973191fdaf340e25959e3377d47ba7eaba6c8a742a"
+      "Sha256": "0412150e1850c88124703be2cf872b411773bbc676dccb10589e505d7184fa4f"
     },
     {
       "Path": "src/RimWise.Desktop/Services/AppearanceThemePackage.cs",
@@ -782,11 +814,15 @@
     },
     {
       "Path": "src/RimWise.Desktop/Services/AutomaticSortingSession.cs",
-      "Sha256": "e7430f9ac6d8eb15d0a19cb5d6ac25711b8aa1bda89349ddee4e25cda35fe9a0"
+      "Sha256": "ca5e3c385af0d5e354be13493b1583ee35506bf9d155c3e9d6c32de78bd836c0"
     },
     {
       "Path": "src/RimWise.Desktop/Services/ButtonFeedbackMotion.cs",
       "Sha256": "7370cb92b7a691739a03b3234364f24a585b4948edfca988a6a796e647bb382c"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Services/CompleteDiagnosticExport.cs",
+      "Sha256": "17cff886b11f8fe22c828ee1e7344d6cee8e890086833bccad1d9992def08d32"
     },
     {
       "Path": "src/RimWise.Desktop/Services/GameTestStatus.cs",
@@ -794,11 +830,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/Services/InterfaceMotion.cs",
-      "Sha256": "4cfe9d29d208720dec7868a7c0138f1c130a158a3c1e0b2e16c1c0f751cc3b7c"
+      "Sha256": "11ad5349a399614c6dfba0759dec8ad687d11866643aa71b76bb834cb999ebe4"
     },
     {
       "Path": "src/RimWise.Desktop/Services/LocalMarketApiClient.cs",
-      "Sha256": "dcf8b0f56230db24c571275b872942190ac031f3b050e89bc7c94e5018d64cb2"
+      "Sha256": "0608539a5c62e3c0fc574254b5b05eb41f57a6b00df2e61691ac9b59af7444e5"
     },
     {
       "Path": "src/RimWise.Desktop/Services/MainWindowChrome.cs",
@@ -838,15 +874,27 @@
     },
     {
       "Path": "src/RimWise.Desktop/Services/ModThumbnailCache.cs",
-      "Sha256": "df9a5b1f18c446a10e6e84c63572c8924f6a19f009d08541eebdcb4d98899355"
+      "Sha256": "49ff7841cfdc0dbc8151dca7f39e104bd504e160e1afd4d8c6c0750566d52a6d"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Services/ModThumbnailDiskCache.cs",
+      "Sha256": "361b6d82152bde592b6d6685744c759e7ff63673d61f0e37b22e879ef665d441"
     },
     {
       "Path": "src/RimWise.Desktop/Services/NavigationTabStrip.cs",
       "Sha256": "87323fca1061e838f509ccbbb5eea158d07a268194c39111a0a723e6781c4d7e"
     },
     {
+      "Path": "src/RimWise.Desktop/Services/RowSelectionMotion.cs",
+      "Sha256": "ec9bd8f56125d1b0988190787c54e7e1767bc90d1fd882eaf01071899f1947bd"
+    },
+    {
       "Path": "src/RimWise.Desktop/Services/SecondaryWindowPresentation.cs",
       "Sha256": "716eae185ef26365993abacbaf960ca17add186321483aa1f72f83aae13f773d"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Services/SortingGuidePreferences.cs",
+      "Sha256": "a504b6cdd14ddeddc7fd6c6520c01724e16d7a9bee2e7312f83e5465f4968a98"
     },
     {
       "Path": "src/RimWise.Desktop/Services/StartupWindowPresentation.cs",
@@ -866,7 +914,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/Services/ThemeService.cs",
-      "Sha256": "fbbede488d3587ac1424a380b9bc83ca68af844deda30d95ba7b07a227c5c60b"
+      "Sha256": "5a687048a3851352d25e449a7d79d586eee9d53675669132a5798527cb24b6b9"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Services/TopMenuMotion.cs",
+      "Sha256": "7fdedf19a41ffa49c9e6dacfab301a5c58f77e30f298c7d977f7d1bab99e236a"
     },
     {
       "Path": "src/RimWise.Desktop/Services/UiDiagnosticEvents.cs",
@@ -878,11 +930,15 @@
     },
     {
       "Path": "src/RimWise.Desktop/SortingAndRefreshSmokeCheck.cs",
-      "Sha256": "65f9e9867bb8462a8c047cdd91deac78efc9b2317eddd0a89513c1d492dd2ea9"
+      "Sha256": "d87c0f41cc031c033523c894d3fc17801f702c40233366dd1070c74934cd20bc"
+    },
+    {
+      "Path": "src/RimWise.Desktop/SortingGuideSmokeCheck.cs",
+      "Sha256": "7f78d98a23930ff5077a7cef9badaca9af185fb26b5bcc05fb4ae7e92611a62a"
     },
     {
       "Path": "src/RimWise.Desktop/SortingInstallationSmokeCheck.cs",
-      "Sha256": "40c9a75817966c7a1938584a126c85264c9f4e5418d180fe3e2483a9318a4b10"
+      "Sha256": "5d881ef4813b30a402ed7dd7e8d59c03b01f5bd08d4d899c7b9ece3f3c42e35a"
     },
     {
       "Path": "src/RimWise.Desktop/SourceFilteringSmokeCheck.cs",
@@ -898,7 +954,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/StartupPerformanceSmokeCheck.cs",
-      "Sha256": "26d0525e476c6cfec82d18ff0483e3583da2f91fb1e01f146aa7906df68b4a62"
+      "Sha256": "075412990ed15443243c8781d02aacfd556f8e7dd80594544bc0cc25ee30a762"
     },
     {
       "Path": "src/RimWise.Desktop/StartupPresentationSmokeCheck.cs",
@@ -910,7 +966,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/SteamUiSmokeCheck.cs",
-      "Sha256": "96fc8a970fb25c8b7f2a563c4b261158b5cd33958224f881d41e3b159bd972b4"
+      "Sha256": "d16fec48d4653be4b799d17d353d803cbeb0b00748afdfd9aedbc25c13c8c8c9"
     },
     {
       "Path": "src/RimWise.Desktop/Themes/Dark.xaml",
@@ -925,8 +981,20 @@
       "Sha256": "64fd6c9b06c67144308363b0b8a02da9a713cf1c38ca5d4ae712269455a77447"
     },
     {
+      "Path": "src/RimWise.Desktop/ThumbnailCacheSmokeCheck.cs",
+      "Sha256": "86d3f326b837f7b8eaa1bbd0aed00f7a9afa26f4b3955390db0fc8323f46f07c"
+    },
+    {
+      "Path": "src/RimWise.Desktop/ThumbnailRevisitSmokeCheck.cs",
+      "Sha256": "8ca32393acd94e9af26b6837d355c8f275cf2a6ba62a464e00969e38975e87fb"
+    },
+    {
       "Path": "src/RimWise.Desktop/TopBarOpacitySmokeChecks.cs",
-      "Sha256": "be4ff9cc44fb8c8375ff9e9b741001c93f85f58774952270ae68fc188e127378"
+      "Sha256": "0034574930aee34528c7e390a92e87a1c69b6eeac57bbc8a384ca114421602ec"
+    },
+    {
+      "Path": "src/RimWise.Desktop/TopMenuAndSplitterSmokeCheck.cs",
+      "Sha256": "eabb88feec23fcfd2914a34564799ccbaacbbb604fd4d9ef0f81f26ac19eedd1"
     },
     {
       "Path": "src/RimWise.Desktop/UserStorage.cs",
@@ -938,15 +1006,15 @@
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSettingsWindow.xaml",
-      "Sha256": "aab037dff7de2fda183aff37228a86af3bf9633b350e1585d429b5c6d42021c7"
+      "Sha256": "e4bf00d36728e3382a2881a3c654cc0394660e8796835808e4ccb9601149e3d3"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSettingsWindow.xaml.cs",
-      "Sha256": "86dd91badecea31f61e67d69e21f1b4e2a30294b113bfb6a2d8e23eea7a9c677"
+      "Sha256": "29ddcf91c15954e4b8bcd455c593d9bd65efcaea331b4584df49c2dabe2778f0"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSortingWindow.Automatic.cs",
-      "Sha256": "73e0f5bf33060df964260ae40d14b575a11353860522deba8caf6a272a27f46e"
+      "Sha256": "7a20138a97197d34ea9d4162fa579ea501ebe65a38f0e441766ca1787fc8721d"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSortingWindow.Configuration.cs",
@@ -958,23 +1026,27 @@
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSortingWindow.Duplicates.cs",
-      "Sha256": "595edaa564e148e3fadfd9d7423e83d93a1fe183d687f32c7e591a74e9c82979"
+      "Sha256": "fc07a7d8ccc882e11a9fdc4656b52a3e14884bcdd041d5d92e3ca8ca79206117"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Views/AiSortingWindow.Guide.cs",
+      "Sha256": "68fcc6f86f8725420e1b6f9964c0355e4b96624b97df23a3d51ae4a22ed78381"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSortingWindow.Hosting.cs",
-      "Sha256": "d49328ecf909c4bb8a81cf50827012553cca171bcb32fb5471c6d7f7c9112129"
+      "Sha256": "810956a979172d0a7da41fdac12f65a48b1f76a0e72a42a1c132b7491a505d01"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSortingWindow.InstallationPreparation.cs",
-      "Sha256": "00316e9986765ab42a71b7308417bf83cb249ce590c5b7679ed2d1f71572e076"
+      "Sha256": "e779fdcf325668b57ce45961688d93cdde93efad850b3d8b400561d3d5cecdfd"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSortingWindow.Logs.cs",
-      "Sha256": "7685e1f67963a0a5ab7484036f9e2049a3f729b3a92d454f0c800dc7d3fb3e63"
+      "Sha256": "92f13e72fa03c0f32d31f5d6b030d33f3aaf78d038d8f7cfd649f443a12ef82e"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSortingWindow.Offline.cs",
-      "Sha256": "e9ea79baaac65bdf86e13ccf5a7f0116978426163a4cd555514f91bd3481ae81"
+      "Sha256": "f866a0c9b2329f8bc8813d6e00470ca08626902aa5901dbbdff757fd66f44c45"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSortingWindow.Usage.cs",
@@ -982,11 +1054,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSortingWindow.xaml",
-      "Sha256": "cff92abdec4916a4bdedce2ab3a691cb0721bf00ddca078f3e8087fef9fca397"
+      "Sha256": "5361344fbd656bb9d3bfa2f0c784b856c5e62a4c044dc9e74bba65bc39984498"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiSortingWindow.xaml.cs",
-      "Sha256": "d30725494c7dc45d19b33bbc55c99e920f1cf0e3f616291cf123d796ed1c949d"
+      "Sha256": "4ba8ea92f63a25f71ec88bd4cbbffb18189616967f4858416afed8d0e644f13f"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AiUsageMonitorWindow.cs",
@@ -1006,11 +1078,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/Views/AppearanceWindow.xaml",
-      "Sha256": "5c132a6ea6071008f2fd93854086996e4fe82c01933cd8e7ac2c4d0880320032"
+      "Sha256": "eaa15b757edffc77170296822356e0a0deea258abd5d4b35a67db4a7b4c3af01"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AppearanceWindow.xaml.cs",
-      "Sha256": "f6bcad43708b06a77b0a76dd21d2eb960e8915ddd200390523efbe3b4909d6a1"
+      "Sha256": "a4bcdd283a2fc4f1b06fd9eb1f841356a368183cab641a6a2be20d9bc55b2118"
     },
     {
       "Path": "src/RimWise.Desktop/Views/AutomaticSortingNotice.cs",
@@ -1089,6 +1161,10 @@
       "Sha256": "1c36df9cc14a3866f6bb7549e1e3b69d6819de4828ec2b56068f8c1574168fa1"
     },
     {
+      "Path": "src/RimWise.Desktop/Views/GuideScene.xslt",
+      "Sha256": "04583702173bef5ee70bf57f701c6f75f95463bee82c6947556983f93e77a50d"
+    },
+    {
       "Path": "src/RimWise.Desktop/Views/InsertionPickerWindow.xaml",
       "Sha256": "244f895d876250e13dcc6e2e6aff6fcd1c79cce722ba1ba30755117b58533ed3"
     },
@@ -1122,7 +1198,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/Views/MarketplaceMyOrdersWindow.xaml",
-      "Sha256": "37d568e9595996bc991aa3dff68cbc5cac4bfea48ab8d182e725f36c172955d0"
+      "Sha256": "28984f37de74a6534a1f097aa0dd124690da7d84dcf0d83e6d14a01e19b23c5a"
     },
     {
       "Path": "src/RimWise.Desktop/Views/MarketplaceMyOrdersWindow.xaml.cs",
@@ -1134,15 +1210,15 @@
     },
     {
       "Path": "src/RimWise.Desktop/Views/MarketplacePage.xaml.cs",
-      "Sha256": "34f85e5ee93de29671acc3ccaf7a10785139ecc591e8d52197b4a2e82260df7e"
+      "Sha256": "8fdf23e8a3c7b23db64861bbd9288bdbf05bbd3c1a24a6175377f99eec77d67d"
     },
     {
       "Path": "src/RimWise.Desktop/Views/MarketplacePublishWindow.xaml",
-      "Sha256": "42d622751f840c1aaa0ba09824ed3bae32e891c0a238bcc295d04b0864eaf5dc"
+      "Sha256": "7bcf8c576ec6009e9379b8dc5379f27a727d28b73c76e7ddfcd987622f471113"
     },
     {
       "Path": "src/RimWise.Desktop/Views/MarketplacePublishWindow.xaml.cs",
-      "Sha256": "e4bc181261bd2a5ea8a20115085fbbe2656268e99b4fd23cc0c18dbba9e094f4"
+      "Sha256": "c0a4596dbe1e0cc75ebd43baddfb6df31e85117f6b3e1f7a7cf5f2cf167bf007"
     },
     {
       "Path": "src/RimWise.Desktop/Views/MessageDialogWindow.xaml",
@@ -1150,7 +1226,7 @@
     },
     {
       "Path": "src/RimWise.Desktop/Views/MessageDialogWindow.xaml.cs",
-      "Sha256": "d1eafe5455cc91c28f992ade69ba7c710b5fca6107392739cf9dc5b2f40c60b3"
+      "Sha256": "242a731413b966e5539539e6271b9d010eeaeb08f20b567a33836b02340bebf0"
     },
     {
       "Path": "src/RimWise.Desktop/Views/MissingModsWindow.xaml",
@@ -1190,11 +1266,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/Views/PathSettingsWindow.xaml",
-      "Sha256": "2a7b887711ecb892d5a6a886b1b01d85ed2f48614a0c93d99ef184e205db26f6"
+      "Sha256": "70b5700405279712f8006ae4dfd33ed59803a9a5a9e8ed90920d597693674382"
     },
     {
       "Path": "src/RimWise.Desktop/Views/PathSettingsWindow.xaml.cs",
-      "Sha256": "dc6d248602ef45b0572b55e02044d5a6ea63701cc9b93eccf463f9b26676148b"
+      "Sha256": "df8f0abde07f5fbaf2466782e836dee6455ef81fd771e90e4fc6acf4d9d15ecb"
     },
     {
       "Path": "src/RimWise.Desktop/Views/RecoveryCodeWindow.cs",
@@ -1203,6 +1279,18 @@
     {
       "Path": "src/RimWise.Desktop/Views/ReleaseNotesWindow.cs",
       "Sha256": "9cd824e1a689ccfb4d7c5e02a33c699e02f1da986e54e034d6a3a21afaa8a216"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Views/SortingGuideView.cs",
+      "Sha256": "d53400606876364c40d042a7afbfceade8d2da06129c558c7fd10ba0452012d4"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Views/SortingGuideView.Scenes.cs",
+      "Sha256": "651dba3f51ae8e97eb83deaf6a657a6c19f9bd463159bef9ab8c391d5f7bcb64"
+    },
+    {
+      "Path": "src/RimWise.Desktop/Views/SortingGuideView.Spotlight.cs",
+      "Sha256": "9d56916278fdb73c5341fb803b934c8d59828f1af319841bf0451a39e552d97c"
     },
     {
       "Path": "src/RimWise.Desktop/Views/TaskRecoveryWindow.cs",
@@ -1214,11 +1302,11 @@
     },
     {
       "Path": "src/RimWise.Desktop/Views/TrialExclusionWindow.xaml",
-      "Sha256": "233556ccbde2d1c5e7a8ec93095fe909bae09cea5cc800f5fa981648bafce078"
+      "Sha256": "588eafe72a4b1b4deea0ceea2e324b1b39bafee627c76488f95cdd4e9e50ea5f"
     },
     {
       "Path": "src/RimWise.Desktop/Views/TrialExclusionWindow.xaml.cs",
-      "Sha256": "7a2b30cc413466326659d92b5305027469fe45560c365f15f250495dc5c6b3eb"
+      "Sha256": "a4301c2daabb8bcc9c729c24ac155ec02aa680917f762d4d09c3ac8acfb6277d"
     },
     {
       "Path": "src/RimWise.Desktop/Views/WorkshopSearchWindow.xaml",
@@ -1482,7 +1570,7 @@
     },
     {
       "Path": "src/RimWise.Integration/AI/LevelOneMaintenance.cs",
-      "Sha256": "d4b066e672102015763d8c432cff0ffb104e84bf96b542c98201e7076742d981"
+      "Sha256": "7d9f88f7c4990541c9696c8c8d742f3dca63ae471aede478bb842c89d437515f"
     },
     {
       "Path": "src/RimWise.Integration/AI/LocalEncryptedSecretStore.cs",
@@ -1502,7 +1590,7 @@
     },
     {
       "Path": "src/RimWise.Integration/AI/MetadataReadFailureTrials.cs",
-      "Sha256": "22969e5abe3ebb6b89207c797e92a90890f674aad9dc527fb7f72fa90292401f"
+      "Sha256": "06ef4707dd0d24b32ff3aaac3c4e33fb0e9a57722509fe6bacdbf0a514f91dea"
     },
     {
       "Path": "src/RimWise.Integration/AI/MissingModResolution.cs",
@@ -1534,7 +1622,7 @@
     },
     {
       "Path": "src/RimWise.Integration/AI/TrialExclusion.cs",
-      "Sha256": "85952b1f5702aba1ed3623665278bf828b61dbc0f8d8e8e95e7b6cf334f50ec6"
+      "Sha256": "78159a9ad24fe2660e6736054a67680703f55a49dcada442b4edd4fdaf1ea6f7"
     },
     {
       "Path": "src/RimWise.Integration/AI/TrialPatchSubjects.cs",
@@ -1562,7 +1650,7 @@
     },
     {
       "Path": "src/RimWise.Integration/Configuration/AppearanceSettingsStore.cs",
-      "Sha256": "0fb0ed168a9e035cbbafd6f47b486b2153ae20beef0c75d357cc41fdc6e23095"
+      "Sha256": "af6a493c58d920913b911b98d0d18b0d5465a8a2f430a910cf37ed0617f06e43"
     },
     {
       "Path": "src/RimWise.Integration/Configuration/AppJsonFile.cs",
@@ -1570,7 +1658,7 @@
     },
     {
       "Path": "src/RimWise.Integration/Configuration/AutomaticSortingPreferencesStore.cs",
-      "Sha256": "2e9a6c292cdb3dd9bf3993f056a41b290cba2e8dc5e55b9dc2136a7eaf271c78"
+      "Sha256": "6ccf653d0763241d5b506854827ee1bf6da7f32e75d39e6394cb672b4072ea51"
     },
     {
       "Path": "src/RimWise.Integration/Configuration/CurrentOrderLocation.cs",
@@ -1594,11 +1682,11 @@
     },
     {
       "Path": "src/RimWise.Integration/Configuration/ListDisplaySettingsStore.cs",
-      "Sha256": "08082cc3334ad24b84e069351eb3e975af93501344604031d6fdd05f6f296e28"
+      "Sha256": "98746085ae7116ff78ed3640975f0c50f48afba2c1e91f0b4caf466f402784a9"
     },
     {
       "Path": "src/RimWise.Integration/Configuration/ModActivityStore.cs",
-      "Sha256": "39162b9391784bda0521a1a877ad80e96e39acf242928f29f081f4d0373d3ed6"
+      "Sha256": "5600bec25e9da9e3026045327e738f0e9a69bacbe06fcdf5d59ed7fb3e9d7ebb"
     },
     {
       "Path": "src/RimWise.Integration/Configuration/ModColorStore.cs",
@@ -1654,7 +1742,7 @@
     },
     {
       "Path": "src/RimWise.Integration/Diagnostics/AutomaticSortingLogStore.cs",
-      "Sha256": "f0e11cc914610d99b81aca7a5a1716eff1f10de6e5c4daf7898b5db1970e2a68"
+      "Sha256": "a6758afd2cd759eaf2ebeb78d173dd7c2df751370ddc4a615ca73a2713223ddc"
     },
     {
       "Path": "src/RimWise.Integration/Diagnostics/AutomaticSortingLogStore.Migration.cs",
@@ -1674,7 +1762,7 @@
     },
     {
       "Path": "src/RimWise.Integration/Diagnostics/DiagnosticExportService.cs",
-      "Sha256": "8eca2b8edd9f3ae645bbbb50150673367dbb24112fcff4e549ec26054c6cd472"
+      "Sha256": "01c57cc469fadb7472037bc5e10e5a52c0f6f801868c6bee89b123aff418c790"
     },
     {
       "Path": "src/RimWise.Integration/Diagnostics/DiagnosticRedactor.cs",
@@ -1753,6 +1841,10 @@
       "Sha256": "d903de9385493aa36249fcec0af125b941339e13058511e8df8ea1882a85196a"
     },
     {
+      "Path": "src/RimWise.Integration/Game/GameLoadedModReader.cs",
+      "Sha256": "571142dc949d0950d455914280506f0c07b492f3314a88f738c2dadf9c05aa8c"
+    },
+    {
       "Path": "src/RimWise.Integration/Game/GameModResetDetection.cs",
       "Sha256": "96f9436bcaefe84e723d1840cb4068cd241399e3e5ba79c4b19c47db0f13b040"
     },
@@ -1762,7 +1854,7 @@
     },
     {
       "Path": "src/RimWise.Integration/Game/GameProcessService.cs",
-      "Sha256": "5b3caca9dce562d23a0e847eafe7fa333bc12789aa8cdfd80c53580c93a22a1f"
+      "Sha256": "071dc29c26f8e5c7e31959d7fad6cb3a88896852168bb244c0918d5803e87387"
     },
     {
       "Path": "src/RimWise.Integration/Game/GameTestDiagnostics.cs",
@@ -1902,7 +1994,7 @@
     },
     {
       "Path": "src/RimWise.Integration/Marketplace/MarketplaceModels.cs",
-      "Sha256": "20da860a5f9ce55bd713de663617e749f19e3bb99a43768eb2ca1626a9cb7469"
+      "Sha256": "2d7c36becffe75b402b74e176c86d6bfe6f2539a71774ec10c76b38b44886f7b"
     },
     {
       "Path": "src/RimWise.Integration/Marketplace/MarketplaceOrderCompatibility.cs",
@@ -1918,11 +2010,11 @@
     },
     {
       "Path": "src/RimWise.Integration/Marketplace/MarketplaceWorkshopDownloads.cs",
-      "Sha256": "ad232e4d8c3ccfe41f92d1dcb4118432d3a456a25f1c24ffcb52bb69181fca2f"
+      "Sha256": "b539212845248d5b5979129cc476a7d6c51c47b657f034ad181ae2ca421b277c"
     },
     {
       "Path": "src/RimWise.Integration/Marketplace/MarketSessionHandler.cs",
-      "Sha256": "1e86efbf70376ebfed55101d15b511bbc58a53e6c52899c1930c19f7f01f5710"
+      "Sha256": "8752b33450296205fdca38d6d083c9b1842ed416af78054fe204788ab3e8febd"
     },
     {
       "Path": "src/RimWise.Integration/Resources/database.snapshot.gz",
@@ -2034,7 +2126,7 @@
     },
     {
       "Path": "src/RimWise.Integration/Scanning/ModScanner.cs",
-      "Sha256": "e4a8766c7ccd28a1173d91df6a4ab7c3e979c45953305c3d34ef4b71ce74f078"
+      "Sha256": "67674cb2383c3a4fe1c50d5a07d956a9ef5b805a001ff2e682745f9f7319ab31"
     },
     {
       "Path": "src/RimWise.Integration/Scanning/ModUpdateTimeReader.cs",
@@ -2070,7 +2162,7 @@
     },
     {
       "Path": "src/RimWise.Integration/Steam/SteamWorkshopClient.cs",
-      "Sha256": "37a3aa0640a2aac4e2c6adc30b70aa811994ac0d894ca6e07c7b8daad94cd18e"
+      "Sha256": "79201c71f204709e34d730c5a7966aac5ec1f602a99a9ea2c7383f4036eba1b2"
     },
     {
       "Path": "src/RimWise.Integration/Steam/WorkshopDependencyDownloads.cs",
@@ -2078,7 +2170,7 @@
     },
     {
       "Path": "src/RimWise.Integration/Steam/WorkshopDownloadMonitor.cs",
-      "Sha256": "b387dce740d9e1b43606132203a807ac22634d42bdd6135fbff0e4d780a733ee"
+      "Sha256": "d2295efadcd38ab2e3f3744c6449345d46314bd88f9ecc2cebff4fea7886b995"
     },
     {
       "Path": "src/RimWise.Integration/Updates/BinaryUpdatePackage.cs",
@@ -2086,11 +2178,11 @@
     },
     {
       "Path": "src/RimWise.Integration/Updates/FastUpdateSource.cs",
-      "Sha256": "8e7c81f4eb3f04d007fd96b044b4a2a95a1d13c22acb2851ecdde48387f0cbc4"
+      "Sha256": "b684669787c04fd8cfccb9a44a39adf0b65fdddf6c630440a4e395164da67ba5"
     },
     {
       "Path": "src/RimWise.Integration/Updates/GitHubReleaseUpdater.cs",
-      "Sha256": "8f8530958ef32e4676354ac518e33a251766114e68eaf38869be750827c190a8"
+      "Sha256": "8e79542fd58e4bb7cf33e11dced9d4109db80d7bc6285a400ba2993914e97c99"
     },
     {
       "Path": "src/RimWise.Integration/Updates/InstallationMaintenance.cs",
@@ -2122,7 +2214,7 @@
     },
     {
       "Path": "src/RimWise.SteamBridge/Program.cs",
-      "Sha256": "0d8c2cfe08e34e672050856d5d3bb918d9b4426b862e2008deba85f652553447"
+      "Sha256": "ea1319248f55f0b4099253d1c2b08ec03e75cf699db2d68677f0c285f6ab696c"
     },
     {
       "Path": "src/RimWise.SteamBridge/RimWise.SteamBridge.csproj",
@@ -2158,7 +2250,7 @@
     },
     {
       "Path": "tests/RimWise.Checks/TrialExclusionChecks.cs",
-      "Sha256": "907ce3f9e8eb646e07832084403693e2cd85633f95c6a050482949a73907df12"
+      "Sha256": "4788442c6e197281ae80dc290a7b387550e10c9f644042a83490640d8bbac882"
     },
     {
       "Path": "tests/RimWise.ImageCompressionChecks/Program.cs",
@@ -2178,7 +2270,7 @@
     },
     {
       "Path": "tests/RimWise.MarketplaceChecks/Program.cs",
-      "Sha256": "7e2ce65e15dca73278ffac718754f64c5e4f95baea9bcab8b03b46deb44ba795"
+      "Sha256": "a50b2ba3c623d8ce14c86f408509af047c219a9ca53c25c6e2589bf54042e531"
     },
     {
       "Path": "tests/RimWise.MarketplaceChecks/RimWise.MarketplaceChecks.csproj",
@@ -2210,7 +2302,7 @@
     },
     {
       "Path": "tests/RimWise.SteamChecks/AutomaticLogChecks.cs",
-      "Sha256": "0f718fa86a6b763423d2cb5936228596a070d3e02f164189fba1d1325bbe6303"
+      "Sha256": "05312ecdb6862745c2cc4bd48e9503474d905543235012b69ad98cbbc93fa5d5"
     },
     {
       "Path": "tests/RimWise.SteamChecks/AutomaticPreparationChecks.cs",
@@ -2258,7 +2350,7 @@
     },
     {
       "Path": "tests/RimWise.SteamChecks/FastUpdateChecks.cs",
-      "Sha256": "ff5d2f00cffc03c11b527d6fa7665c1a1833e87af4c97e79ea652d08130e09aa"
+      "Sha256": "e4e3ee2819bdf349235583c36dbd8215385fa552cd74d1579d590a91f633df58"
     },
     {
       "Path": "tests/RimWise.SteamChecks/GameLifecycleChecks.cs",
@@ -2338,7 +2430,7 @@
     },
     {
       "Path": "tests/RimWise.SteamChecks/SuspectedModFailureChecks.cs",
-      "Sha256": "be58c87a28dada4f247a62e6cbb181d0964df065914250ca44086259cb96140b"
+      "Sha256": "8761dd33236b1efe9b8a4a82661bd0dd6f4c6e00b184705559b7fa21c68b2b03"
     },
     {
       "Path": "tests/RimWise.SteamChecks/TestHelperCleanupChecks.cs",
@@ -2374,7 +2466,7 @@
     },
     {
       "Path": "tools/RimWise.MarketplaceReview/ReviewApi.cs",
-      "Sha256": "ae13955cdf91ffe4f8dd0e66b88bfef71bd591e7b31da4955448e3c95b918737"
+      "Sha256": "138a4bdf454722ed2be66e6753f94b6e5a4db7a48ca0d085a8febe70a64e089b"
     },
     {
       "Path": "tools/RimWise.MarketplaceReview/ReviewButton.cs",
@@ -2398,7 +2490,7 @@
     },
     {
       "Path": "tools/RimWise.MarketplaceReview/ReviewWindow.cs",
-      "Sha256": "99927eeb19350b19138202bdfcc47ebc9db807ff7cb2b2dc99dafb68c317b36b"
+      "Sha256": "9010920f9d786550833079e27c8b96f3022aabe78c3c0aea91b8551086cd44ab"
     },
     {
       "Path": "tools/RimWise.MarketplaceReview/RimWise.MarketplaceReview.csproj",

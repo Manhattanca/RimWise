@@ -175,6 +175,21 @@ internal static class SuspectedModFailureChecks
             Assert(result.Outcome == MaintenanceOutcome.Passed && result.Attempts == 3 && result.TrialExclusions.Count == 2
                 && client.Calls == 1 && session.Orders[2].SequenceEqual([Core]), result.Message);
         });
+        check("Reduced errors with no safe local suspect receive a fresh AI diagnosis", () =>
+        {
+            var session = new Session(n => n switch
+            {
+                1 => Failure(signatures: ['A', 'B']) with { DiagnosticFacts = [new("GameTypeLoadFailure", "fault.mod")] },
+                // The error count improved, but its owner is not an installed/active mod,
+                // so local trial logic must not guess another mod to remove.
+                2 => Failure("missing.owner", signatures: ['B']),
+                _ => new(true, [])
+            });
+            var client = new Client(); var result = Run(client, session);
+            Assert(result.Outcome == MaintenanceOutcome.Stopped && result.Attempts == 2
+                && result.TrialExclusions.Count == 1 && client.Calls == 2
+                && result.TrialExclusions[0].RemovedIds.SequenceEqual(["fault.mod", "fault.child"]), result.Message);
+        });
         check("New failure after verification receives AI diagnosis and preserves earlier exclusions", () =>
         {
             var session = new Session(n => n switch { 1 => Failure(), 2 => Failure("healthy.mod", signatures: ['B']), _ => new(true, []) });

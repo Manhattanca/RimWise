@@ -156,7 +156,7 @@ internal sealed class AutomaticSortingSession(MainViewModel editor, string direc
                 // rather than asking again or treating a declined removal as a new test task.
                 task.Save(task.Current with { TrialRemovalsApproved = approved, TrialDecisionRecorded = true,
                     CandidatePendingApply = true,
-                    Message = readFailureOnly ? "按读取失败且游戏关联报错策略记录已验证排除方案，等待保存。"
+                    Message = readFailureOnly ? "按读取失败处理策略记录排除方案，等待保存。"
                         : approved ? (limits.ConfirmModRemoval ? "玩家已确认移除模组，等待保存。" : "按自动移出设置记录已验证方案，等待保存。") : "玩家选择保留模组，等待保存已完成的排序调整。" });
             }
             result = result with { Maintenance = result.Maintenance with { TrialRemovalsApproved = approved, TrialDecisionRecorded = true,
@@ -167,7 +167,14 @@ internal sealed class AutomaticSortingSession(MainViewModel editor, string direc
             RememberStoppedOrder(result, request, settings, getPaths, paths, revision, catalogue, saveOrder, database, limits.ConfirmModRemoval);
             return result;
         }
-        return PublishCandidate(result, request, settings, getPaths, paths, revision, catalogue, token, saveOrder, database);
+        var published = PublishCandidate(result, request, settings, getPaths, paths, revision, catalogue, token, saveOrder, database);
+        var publishedReadFailureOnly = published.CandidateApplied
+            && published.Maintenance.TrialDecisionRecorded && published.Maintenance.TrialRemovalsApproved
+            && published.Maintenance.TrialExclusions.Count > 0
+            && published.Maintenance.TrialExclusions.All(t => t.ReadFailureRemoval);
+        if (publishedReadFailureOnly && confirmTrials is not null && !token.IsCancellationRequested)
+            await confirmTrials(published.Maintenance, token).ConfigureAwait(false);
+        return published;
     }
 
     internal void RememberStoppedOrder(AutomaticMaintenanceResult result, AiRequest request, AiSettings settings,

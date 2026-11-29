@@ -1,8 +1,8 @@
-﻿using RimWise.Core;
+using RimWise.Core;
 
 namespace RimWise.Integration.AI;
 
-public sealed record MaintenanceLimits(int MaximumAttempts = 5, int TokenBudget = 50_000,
+public sealed record MaintenanceLimits(int MaximumAttempts = 5, int TokenBudget = 500_000,
     // Kept for older checkpoints only; the controller no longer enforces a total time limit.
     int OutputTokensPerRequest = 4096, int MaximumMinutes = 0)
 {
@@ -174,6 +174,9 @@ public sealed class LevelOneMaintenance
         IDisposable? usagePeriod = null;
         var persistFinal = false;
         bool AttemptLimitReached(int completed) => limits.AttemptLimitReached(completed + (recoveryTask?.Current.InsertionControlAttempts ?? 0));
+        string AttemptLimitStopReason(string reason) =>
+            $"已达到自动排序设置的测试次数上限（{limits.MaximumAttempts} 次，当前已计入 {attempts + (recoveryTask?.Current.InsertionControlAttempts ?? 0)} 次）。{reason}"
+            + "请提高测试次数上限或关闭次数限制后重新开始。";
         var initialAttempt = 1;
         var seen = new List<string[]> { current };
         ConflictRemovalApproval[] approvals = [];
@@ -236,9 +239,10 @@ public sealed class LevelOneMaintenance
                 if (saved.TestOriginalFirst != testOriginalFirst)
                     return Result(MaintenanceOutcome.RecoveryRequired, "此任务使用旧版排障策略。原记录和用量已保留，不会重发请求；请新建任务以原排序进行首轮测试。");
                 var savedPass = saved.Feedback is { Passed: true };
-                if (AttemptLimitReached(saved.Attempts) && saved.Feedback is null
-                    || limits.TokenLimitReached((long)spent + unknownReserve) && !savedPass)
-                    return Result(MaintenanceOutcome.Stopped, "原任务次数或 token 预算已用尽；候选排序仍保留，恢复不会重置预算。");
+                if (AttemptLimitReached(saved.Attempts) && saved.Feedback is null)
+                    return Result(MaintenanceOutcome.Stopped, AttemptLimitStopReason("原任务次数已用尽；候选排序仍保留，恢复不会重置次数限制。"));
+                if (limits.TokenLimitReached((long)spent + unknownReserve) && !savedPass)
+                    return Result(MaintenanceOutcome.Stopped, "原任务 token 预算已用尽；候选排序仍保留，恢复不会重置预算。");
                 seen = saved.SeenOrders.Select(order => order.ToArray()).ToList();
                 initialAttempt = saved.Attempts + 1;
             }
@@ -251,6 +255,14 @@ public sealed class LevelOneMaintenance
             {
                 replyFailure = AiReplyFailureText.ServiceFailureKind(rejectedFeedback.ServiceError,
                     rejectedFeedback.ReplyFailure == AiReplyFailure.None ? AiReplyFailure.ServiceFailure : rejectedFeedback.ReplyFailure);
+                // Older checkpoints may predate LastRequestOutputLimit. The task request still
+                // carries its effective cap; preserve the more actionable output-limit diagnosis
+                // instead of reporting only the parser failure when the provider exceeded it.
+                var savedOutputLimit = recoveryTask.Current.LastRequestOutputLimit
+                    ?? request.OutputTokenLimit ?? limits.RequestOutputLimit;
+                if (recoveryTask.Current.OutputBudgetExhausted
+                    || savedOutputLimit is { } cap && recoveryTask.Current.LastUsage?.Output > cap)
+                    replyFailure = AiReplyFailure.OutputLimit;
                 logPaths = rejectedFeedback.LogPaths;
                 restored = true;
                 Stop(AiErrorStop());
@@ -391,10 +403,6 @@ public sealed class LevelOneMaintenance
                     passed = true;
                     break;
                 }
-                // Narrow exception after a real full-order test; failed remaining-order validation
-                // falls through to AI repair without locally sorting or recording removal authority.
-                if (limits.ReadFailureTrialsEnabled && recoveryTask.Current.Feedback is not { ReplyReceived: true }
-                    && await TryTrialAsync(report, readFailure: true)) continue;
                 if (!testOriginalFirst && MaintenanceFailureSignature.KnownNonOrderableRuntimeFailure(report) is { } runtimeFailure)
                 {
                     nonOrderableBlockerDetected = true;
@@ -433,7 +441,7 @@ public sealed class LevelOneMaintenance
                     if (related.Count > 0)
                     {
                         if (AttemptLimitReached(attempts))
-                        { Stop("循环组出现关联红字，但测试次数已用尽；未应用无法复测的换位或试排除。"); break; }
+                        { Stop(AttemptLimitStopReason("循环组出现关联红字；未应用无法复测的换位或试排除。")); break; }
                         var swapped = false;
                         foreach (var candidate in OrderingCycleTrials.Swaps(related, current, legacyOwners, seen, deadline.Token))
                         {
@@ -473,10 +481,19 @@ public sealed class LevelOneMaintenance
                     var improved = previousVerification.ErrorSignatures.Length > report.ErrorSignatures.Length
                         && report.ErrorSignatures.Length > 0 && report.ErrorSignatures.All(s =>
                             previousVerification.ErrorSignatures.Contains(s, StringComparer.Ordinal));
-                    if (improved && await TryTrialAsync(report, suspectedFailure: true)) continue;
-                    Stop(improved ? "疑似故障验证后部分错误消失，但没有进一步满足保护条件的验证对象；剩余错误尚未解决。"
-                        : "疑似故障验证后相同错误仍然存在，未证明该模组是根因；已停止重复请求及无依据的连续停用，原排序将恢复。");
-                    break;
+                    if (improved)
+                    {
+                        if (await TryTrialAsync(report, suspectedFailure: true)) continue;
+                        // A reduced error set is new evidence. If local safeguards leave no
+                        // attributable suspect to test, ask the AI to analyze the remaining
+                        // captured errors instead of treating lack of a local candidate as a fix.
+                        Report("复测确认部分错误已消失，但剩余错误没有满足安全试排条件的模组；正在把最新日志交由 AI 重新分析。未据此移除其他模组。");
+                    }
+                    else
+                    {
+                        Stop("疑似故障验证后相同错误仍然存在，未证明该模组是根因；已停止重复请求及无依据的连续停用，原排序将恢复。");
+                        break;
+                    }
                 }
                 if (!testOriginalFirst && recoveryTask.Current.Feedback is not { ReplyReceived: true }
                     && MaintenanceErrorMemory.Covered(report, recoveryTask.Current.DiagnosedErrors))
@@ -603,17 +620,22 @@ public sealed class LevelOneMaintenance
                 {
                     if (!AllowsStartupActions(report, reply.Response))
                     {
+                        if (await TryTrialAsync(report, readFailure: true)) continue;
                         if (await TryTrialAsync(report, suspectedFailure: true) || await TryTrialAsync(report)) continue;
                         Stop(startupFailure.Context.EnvironmentFailure || startupFailure.Diagnosis?.Category == "environment"
                             ? "本轮失败涉及电脑或系统环境，已停止自动调整；请查看原因、建议及本轮日志路径。"
                             : "暂未找到可安全自动处理的失败原因，已停止；请携带日志寻求进一步帮助。");
                         break;
                     }
-                    if (AttemptLimitReached(attempt)) { Stop("已完成本轮失败分析，但测试次数已用尽；未应用无法复测的调整。"); break; }
+                    if (AttemptLimitReached(attempt)) { Stop(AttemptLimitStopReason("已完成本轮失败分析，但未应用无法复测的调整。")); break; }
                 }
                 if (AttemptLimitReached(attempt))
-                { Stop("本轮报错已完成分析，但测试次数已用尽；未应用无法复测的调整。"); break; }
+                { Stop(AttemptLimitStopReason("本轮报错已完成分析，但未应用无法复测的调整。")); break; }
                 if (plan is null) throw new InvalidOperationException("AI 排序方案未完成校验。");
+                // The enabled order has been tested and the report analyzed. If an enabled
+                // unreadable mod remains and red errors persist, apply the requested removal
+                // policy before trying reorder suggestions. No red never reaches this branch.
+                if (testOriginalFirst && await TryTrialAsync(report, readFailure: true)) continue;
                 if ((!plan.CanApply || seen.Any(o => o.SequenceEqual(plan.After, StringComparer.OrdinalIgnoreCase)))
                     && await TryTrialAsync(report, suspectedFailure: true)) continue;
                 if (testOriginalFirst && !plan.CanApply && reply.Response.Actions.Count == 0
@@ -853,11 +875,12 @@ public sealed class LevelOneMaintenance
             + (replyFailure == AiReplyFailure.OutputLimit && recoveryTask?.Current.LastUsage is { } limitedUsage
                 ? $" 本次输入 {limitedUsage.Input}、输出 {limitedUsage.Output} token"
                     + (limitedUsage.ReasoningOutput is { } reasoning ? $"（其中推理 {reasoning} token）" : "")
-                    + (recoveryTask.Current.LastRequestOutputLimit is { } cap ? $"，请求输出上限 {cap}。"
+                    + ((recoveryTask.Current.LastRequestOutputLimit ?? request.OutputTokenLimit ?? limits.RequestOutputLimit) is { } cap ? $"，请求输出上限 {cap}。"
                         : "；软件未设置单次输出上限，本次结束由模型服务商的输出或上下文限制触发。")
                     + "这不是余额不足或模组故障的判定；可检查服务的推理模式或更换模型后手动重试。"
                 : "")
-            + (recoveryTask?.Current.LastRequestOutputLimit is { } recordedCap && recoveryTask.Current.LastUsage?.Output > recordedCap
+            + ((recoveryTask?.Current.LastRequestOutputLimit ?? request.OutputTokenLimit ?? limits.RequestOutputLimit) is { } recordedCap
+                && recoveryTask?.Current.LastUsage?.Output is { } actualOutput && actualOutput > recordedCap
                 ? " 服务未遵守输出上限。" : "")
             + " 已停止自动排序，不再进行本地换位、试排除、游戏复测或后续 AI 请求。原排序及本轮日志已保留；请检查 AI 设置及错误原因后重新开始。已回报用量按实记录，未回报用量仍记为未知，不自动重复请求。";
         async Task<bool> TryTrialAsync(MaintenanceGameReport report, IReadOnlyList<string>? cycleMembers = null,
@@ -874,7 +897,7 @@ public sealed class LevelOneMaintenance
             if (session is not IMaintenanceTrialSession trialSession || AttemptLimitReached(attempts)
                 || recoveryTask is null || requestInFlight || GameVersion.Parse(request.GameVersion) is not { } version)
             {
-                trialStopReason = AttemptLimitReached(attempts) ? "本次设置的测试次数已用尽，未执行无法复测的试排除。"
+                trialStopReason = AttemptLimitReached(attempts) ? AttemptLimitStopReason("未执行无法复测的试排除。")
                     : "当前会话尚不满足可恢复试排除的执行条件。";
                 return false;
             }

@@ -6,6 +6,7 @@ namespace RimWise.Integration.Game;
 
 public sealed class GameProcessService : IDisposable
 {
+    public sealed record RunningSession(int ProcessId, DateTimeOffset StartedUtc, string Identity);
     private Process? owned;
     private bool steamRequested;
     public bool IsOwnedRunning => owned is { HasExited: false };
@@ -33,6 +34,36 @@ public sealed class GameProcessService : IDisposable
             finally { foreach (var process in list) process.Dispose(); }
         }
         return false;
+    }
+
+    /// <summary>Returns only processes whose executable is inside the selected RimWorld installation.</summary>
+    public static IReadOnlyList<RunningSession> FindRunningSessions(string gameDirectory)
+    {
+        var root = Path.GetFullPath(ScopedPaths.Ordinary(gameDirectory, true))
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var sessions = new List<RunningSession>();
+        foreach (var name in new[] { "RimWorld", "RimWorldWin64", "RimWorldWin" })
+        {
+            var processes = Process.GetProcessesByName(name);
+            try
+            {
+                foreach (var process in processes)
+                {
+                    try
+                    {
+                        if (process.HasExited || process.MainModule?.FileName is not { } executable) continue;
+                        executable = Path.GetFullPath(executable);
+                        if (!executable.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
+                        var started = process.StartTime.ToUniversalTime();
+                        sessions.Add(new(process.Id, new DateTimeOffset(started), $"{process.Id}:{started.Ticks}"));
+                    }
+                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
+                        or NotSupportedException or IOException or UnauthorizedAccessException) { }
+                }
+            }
+            finally { foreach (var process in processes) process.Dispose(); }
+        }
+        return sessions;
     }
     internal static bool IsRunning(Process process)
     {

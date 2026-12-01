@@ -70,7 +70,7 @@ internal static class InsertionOrderingChecks
             sorted = new LoadOrderSorter().Sort(catalogue, ["old.a", "old.b"], Version, Version, projected, true);
             Assert(sorted.Complete && sorted.Order.SequenceEqual(["old.a", "old.b"]));
         });
-        check("No requirement means no original reorder, including code preferences and arbitrary model moves", () =>
+        check("AI order is preserved when local dependency heuristics have no veto", () =>
         {
             string[] baseline = ["old.a", "old.b", "old.c"];
             var catalogue = new ModCatalogue(baseline.Select(id => Mod(id)).ToArray());
@@ -79,7 +79,8 @@ internal static class InsertionOrderingChecks
             Assert(sorted.Complete && !sorted.Changed && !sorted.Diagnostics.Any(d => d.Code == "InsertionOrderAdjusted"));
             var plan = AiOrderPlanner.Plan([new("reorder", "old.c", 1, false, null, "unproven")],
                 AiPermissionLevel.Level1OrderAndRequiredDependencies, baseline, catalogue, baseline, Version, rules);
-            Assert(plan.Rejected.Count > 0 && !plan.CanApply);
+            Assert(plan.CanApply && plan.After.SequenceEqual(["old.c", "old.a", "old.b"])
+                && plan.Notices.Any(notice => notice.Contains("本地排序规则与 AI 提议存在差异")));
         });
         check("Model may propose a requirement-backed move while original removal remains forbidden", () =>
         {

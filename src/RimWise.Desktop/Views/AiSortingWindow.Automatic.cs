@@ -7,6 +7,7 @@ using RimWise.Integration.AI;
 using RimWise.Integration.Configuration;
 using RimWise.Integration.Game;
 using RimWise.Integration.Diagnostics;
+using RimWise.Integration.Steam;
 
 namespace RimWise.Desktop.Views;
 
@@ -48,6 +49,7 @@ public partial class AiSortingWindow
         if (closed || IsWorking || ownerLifetime.IsCancellationRequested) return;
         RefreshConfiguration();
         if (resumeId is null && IsOfflineMode) { await StartOfflineAsync(); return; }
+        if (!EnsureSteamClientForAutomaticTest()) return;
         if (!await EnsureAiConfiguredAsync()) return;
         RefreshConfiguration();
         if (gamePaths is null || !AutomaticButton.IsEnabled) return;
@@ -287,6 +289,32 @@ public partial class AiSortingWindow
         }
     }
 
+    private bool EnsureSteamClientForAutomaticTest()
+    {
+        if (gamePaths is null) return true;
+        try
+        {
+            var paths = gamePaths();
+            if (!SteamWorkshopClient.IsSteamGameInstallation(paths.GameDirectory)) return true;
+            var presence = SteamWorkshopClient.GetClientPresence();
+            if (presence == SteamClientPresence.Running) return true;
+
+            var message = presence == SteamClientPresence.NotRunning
+                ? "当前环世界安装来自 Steam，但 Steam 尚未启动。请先启动 Steam，再重新开始自动排序。本次未调用 AI，也未开始游戏测试。"
+                : "无法确认 Steam 客户端是否已启动。为避免自动排序测试失败，本次未调用 AI；请确认 Steam 正常运行后重试。";
+            StatusText.Text = message;
+            MessageDialog.Show(DialogOwner, message, "请先启动 Steam", MessageBoxButton.OK, MessageBoxImage.Information);
+            return false;
+        }
+        catch (Exception ex) when (IsExpectedError(ex))
+        {
+            var message = "无法确认当前游戏安装类型或 Steam 状态，自动排序尚未开始：" + ex.Message;
+            StatusText.Text = message;
+            MessageDialog.Show(DialogOwner, message, "无法确认 Steam 状态", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+    }
+
     internal void ApplyMaintenanceProgress(MaintenanceProgress progress)
     {
         DiagnosticEventLog.Current?.Record("automatic-sorting", "progress",
@@ -408,10 +436,18 @@ public partial class AiSortingWindow
         string Name(string id) => ModDisplayName.Resolve(editor.CurrentCatalogue, editor.CatalogueVersion, id);
         RejectedList.ItemsSource=result.Subscriptions.Select(d=>$"已记录缺失模组／前置订阅：{Name(d.PackageId)}")
             .Concat(result.Maintenance.ConflictApprovals.Select(a=>"已记录移出排序："+string.Join("、",a.RemovedIds.Select(Name))+"（安装文件保留）"))
-            .Concat(result.Maintenance.TrialExclusions.Select(t=>$"第 {t.Attempt} 轮" + (t.ReadFailureRemoval ? "读取异常定向排除：" : "临时试排除：")
-                + string.Join("、",t.RemovedIds.Select(Name))
-                + (t.ReadFailureRemoval ? "。" + MetadataReadFailureTrials.RemovalReason(t)
-                    + (result.CandidateApplied || result.LastOrderKept ? "" : "；仅为排除测试记录，尚未保存剔除。") : "")))
+            .Concat(result.Maintenance.TrialExclusions.SelectMany(t =>
+            {
+                var cause = Name(t.SelectedId);
+                var heading = $"第 {t.Attempt} 轮" + (t.ReadFailureRemoval ? "读取异常定向排除：" : "临时试排除：");
+                var entries = new List<string> { heading + cause
+                    + (t.ReadFailureRemoval ? "。" + MetadataReadFailureTrials.RemovalReason(t)
+                        + (result.CandidateApplied || result.LastOrderKept ? "" : "；仅为排除测试记录，尚未保存剔除。") : "") };
+                if (t.ReadFailureRemoval)
+                    entries.AddRange(t.RemovedIds.Where(id => !id.Equals(t.SelectedId, StringComparison.OrdinalIgnoreCase))
+                        .Select(id => heading + Name(id) + $"：因其声明以前置 {cause}，随该前置一并剔除；安装文件保留。"));
+                return entries;
+            }))
             .Concat(installationNotices).ToArray();
         SummaryText.Text=result.CandidateApplied && result.Maintenance.ExistingErrorsOnly ? "新增 Mod 已定位并保存；完整对照测试仅重现已有错误。原有红字仍然存在，并非全部无红。"
             : result.CandidateApplied && result.Maintenance.HasVulkanConfigurationWarning ? "已排序完成并保存。除已忽略的 Vulkan 配置读取错误外，本轮地图生成与短时运行测试未发现其他错误；未覆盖游戏内全部内容。"
@@ -463,7 +499,7 @@ public partial class AiSortingWindow
                 return new[] { new TrialRemovalRow(ResolveConflictRow(t.SelectedId), treatment, reason) }
                     .Concat(t.RemovedIds.Where(id => !id.Equals(t.SelectedId, StringComparison.OrdinalIgnoreCase))
                         .Select(id => new TrialRemovalRow(ResolveConflictRow(id), "连带依赖项 · 移除",
-                            "该项随关联的读取异常试验一并移出；不代表已确认报错原因。安装文件保留。")));
+                    $"该项因声明以前置 {ModDisplayName.Resolve(editor.CurrentCatalogue, editor.CatalogueVersion, t.SelectedId)}，随该前置的读取异常试验一并移出；不代表已确认报错原因。安装文件保留。")));
             }).GroupBy(r => r.Mod.PackageId, StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.First()).OrderBy(r => r.Mod.Index == 0 ? int.MaxValue : r.Mod.Index).ToArray();
             DiagnosticEventLog.Current?.Record("automatic-sorting", "read-failure-result", "post-save result window");
@@ -565,7 +601,7 @@ public partial class AiSortingWindow
             rows.Add(new(ResolveConflictRow(trial.SelectedId), treatment, reason));
             rows.AddRange(trial.RemovedIds.Where(id => !id.Equals(trial.SelectedId, StringComparison.OrdinalIgnoreCase))
                 .Select(id => new TrialRemovalRow(ResolveConflictRow(id), "连带依赖项 · 移除",
-                    "该项随关联的读取异常试验一并移出；不代表已确认报错原因。安装文件保留。")));
+                    $"该项因声明以前置 {ModDisplayName.Resolve(editor.CurrentCatalogue, editor.CatalogueVersion, trial.SelectedId)}，随该前置的读取异常试验一并移出；不代表已确认报错原因。安装文件保留。")));
         }
         rows = rows.GroupBy(r => r.Mod.PackageId, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.FirstOrDefault(r => r.Details is not null) ?? g.First())

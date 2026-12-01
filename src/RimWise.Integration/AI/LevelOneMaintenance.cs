@@ -241,8 +241,10 @@ public sealed class LevelOneMaintenance
                 var savedPass = saved.Feedback is { Passed: true };
                 if (AttemptLimitReached(saved.Attempts) && saved.Feedback is null)
                     return Result(MaintenanceOutcome.Stopped, AttemptLimitStopReason("原任务次数已用尽；候选排序仍保留，恢复不会重置次数限制。"));
-                if (limits.TokenLimitReached((long)spent + unknownReserve) && !savedPass)
-                    return Result(MaintenanceOutcome.Stopped, "原任务 token 预算已用尽；候选排序仍保留，恢复不会重置预算。");
+                if (saved.UnknownUsage && !savedPass)
+                    return Result(MaintenanceOutcome.Stopped, "原任务有请求用量未知；请先核对服务用量或新建任务，恢复不会将未知用量当作零。" + (saved.Feedback?.ServiceError is { } serviceError ? "\n" + serviceError.DisplayText : ""));
+                if (limits.TokenLimitReached(spent) && !savedPass)
+                    return Result(MaintenanceOutcome.Stopped, "原任务服务已回报的实际 token 用量达到预算；候选排序仍保留，恢复不会重置预算。");
                 seen = saved.SeenOrders.Select(order => order.ToArray()).ToList();
                 initialAttempt = saved.Attempts + 1;
             }
@@ -394,6 +396,10 @@ public sealed class LevelOneMaintenance
                     && limits.InsertionBaselineJson is not null
                     && InsertionEvidence.Matches(recoveryTask.Current.InsertionControl, report.InsertionEvidence)))
                 {
+                    if (recoveryTask.Current.CorrectionPlanPendingVerification
+                        && recoveryTask.Current.CorrectionIssueKeys.Length > 0
+                        && AiVerifiedCorrectionMemory.Record(estimator.ApplicationDirectory, request.Settings))
+                        recoveryTask.Save(recoveryTask.Current with { CorrectionPlanPendingVerification = false });
                     existingErrorsOnly = report.ExistingErrorsOnly;
                     outcome = MaintenanceOutcome.Passed;
                     message = existingErrorsOnly ? "新增 Mod 定位成功：完整测试仅重现原排序已有错误，未观察到新增红字；原有红字仍需处理。"
@@ -472,6 +478,18 @@ public sealed class LevelOneMaintenance
                 }
                 var failureFingerprint = MaintenanceFailureSignature.Create(report);
                 if (testOriginalFirst && recoveryTask.Current.Feedback is not { ReplyReceived: true }
+                    && trials.LastOrDefault() is { } previousTrial
+                    && GameVersion.Parse(request.GameVersion) is { } cascadeVersion)
+                {
+                    var cascadeCandidates = TrialExclusionPlanning.CascadingCandidates(report, catalogue, current,
+                        request.RetainedMods, cascadeVersion, attempts, previousTrial);
+                    if (cascadeCandidates.Count > 0 && await TryTrialAsync(report, candidateOverride: cascadeCandidates))
+                    {
+                        Report("移除前一故障项后检测到新的红字，并且可唯一归属到另一启用模组；已将该模组加入本轮试排除复测，不要求它声明前置关系，也不会删除本地文件。");
+                        continue;
+                    }
+                }
+                if (testOriginalFirst && recoveryTask.Current.Feedback is not { ReplyReceived: true }
                     && trials.LastOrDefault() is { SuspectedFailureVerification: true } previousVerification
                     && (failureFingerprint is not null && recoveryTask.Current.DiagnosedFailures.Contains(failureFingerprint, StringComparer.Ordinal)
                         || MaintenanceErrorMemory.Covered(report, recoveryTask.Current.DiagnosedErrors)))
@@ -541,6 +559,7 @@ public sealed class LevelOneMaintenance
                 }
                 request = request with
                 {
+                    HasVerifiedCorrectionLesson = AiVerifiedCorrectionMemory.HasLesson(estimator.ApplicationDirectory, request.Settings),
                     CurrentOrder = current,
                     StartupContext = startupFailure?.Context,
                     RuntimeContext = report.RuntimeContext,
@@ -566,27 +585,82 @@ public sealed class LevelOneMaintenance
                 request = request with { OutputTokenLimit = outputLimit };
                 if (providerOutputLimit)
                     Report("未设置软件单次输出上限；由模型服务商决定可用输出长度，token 用量仍按服务回报记录。");
-                var estimate = estimator.Estimate(request, outputLimit);
-                if (limits.WouldExceedTokenLimit((long)spent + unknownReserve + estimate.Upper))
-                { Stop("预计下一次请求可能超过 token 预算，已停止。预算为估算控制，实际计数以服务返回为准。"); break; }
-                Report(estimate.Description);
-                using var requestSlot = tasks.AcquireRequestSlot(recoveryTask.Id);
-                requests++;
-                requestInFlight = true;
-                pendingReserve = estimate.Upper;
-                Save(AiTaskPhase.RequestPending);
-                progress?.Report(new(attempts, startupFailure is null ? "本轮检测到报错，正在等待 AI 分析并调整排序…"
-                    : "本轮测试未通过，正在等待 AI 分析失败阶段和当轮日志线索…",spent) { AwaitingAi=true });
                 AiOrderPlan? plan = null;
-                var reply = await AiUsageTracking.SendAsync(recoveryTask, client, request, deadline.Token,
-                    (checkpoint, response) => CommitReply(checkpoint, response, report, out plan));
-                requestInFlight = false;
+                AiClientResult reply = null!;
+                AiTokenUsage? usage = null;
+                AiTokenEstimate estimate = null!;
+                var requestCompleted = false;
+                while (true)
+                {
+                    estimate = estimator.Estimate(request, outputLimit);
+                    // Estimates are informational only. Budget accounting uses provider-reported usage.
+                    if (limits.TokenLimitReached(spent))
+                    { Stop("服务已回报的 token 用量达到预算，已停止后续请求。"); break; }
+                    Report(estimate.Description + "；仅供参考，不计入实际用量预算");
+                    request = request with { HasVerifiedCorrectionLesson = AiVerifiedCorrectionMemory.HasLesson(
+                        estimator.ApplicationDirectory, request.Settings) };
+                    using var requestSlot = tasks.AcquireRequestSlot(recoveryTask.Id);
+                    requests++;
+                    requestInFlight = true;
+                    pendingReserve = estimate.Upper; // audit estimate only when usage is unknown
+                    Save(AiTaskPhase.RequestPending);
+                    progress?.Report(new(attempts, startupFailure is null ? "本轮检测到报错，正在等待 AI 分析并调整排序…"
+                        : "本轮测试未通过，正在等待 AI 分析失败阶段和当轮日志线索…", spent) { AwaitingAi = true });
+                    reply = await AiUsageTracking.SendAsync(recoveryTask, client, request, deadline.Token,
+                        (checkpoint, response) => CommitReply(checkpoint, response, report, out plan));
+                    requestCompleted = true;
+                    requestInFlight = false;
+                    spent = recoveryTask.Current.ReportedTokens;
+                    unknown = recoveryTask.Current.UnknownUsage;
+                    unknownReserve = recoveryTask.Current.ReservedTokens;
+                    pendingReserve = 0;
+                    usage = reply.Usage is { Valid: true } validUsage ? validUsage : null;
+                    if (usage is { Input: > 0 }) estimator.Observe(estimate, usage);
+                    replyFailure = recoveryTask.Current.Feedback?.ReplyFailure ?? AiReplyFailure.None;
+                    var correctionFailure = replyFailure;
+                    if (correctionFailure == AiReplyFailure.None && request.CorrectionFeedback is not null
+                        && reply.Succeeded && (plan is null || !plan.CanApply))
+                        correctionFailure = AiReplyFailure.InvalidPlan;
+                    if (usage is null || limits.TokenLimitReached(spent) || usage.Output > request.OutputTokenLimit
+                        || correctionFailure is not (AiReplyFailure.InvalidPlan or AiReplyFailure.InvalidJson or AiReplyFailure.InvalidStructure))
+                        break;
+
+                    var issueKey = correctionFailure == AiReplyFailure.InvalidPlan
+                        ? $"InvalidPlan:{recoveryTask.Current.Feedback?.PlanIssue ?? AiPlanIssue.None}" : correctionFailure.ToString();
+                    var priorForIssue = recoveryTask.Current.CorrectionIssueKeys.Count(k => k == issueKey);
+                    if (priorForIssue >= 2 || recoveryTask.Current.CorrectionIssueKeys.Length >= 5) break;
+                    var correctionText = correctionFailure == AiReplyFailure.InvalidPlan
+                        ? AiReplyFailureText.Describe(replyFailure, recoveryTask.Current.Feedback?.PlanIssue ?? AiPlanIssue.None)
+                        : AiReplyFailureText.Describe(replyFailure);
+                    recoveryTask.Save(recoveryTask.Current with
+                    {
+                        Phase = AiTaskPhase.Paused,
+                        CorrectionIssueKeys = [.. recoveryTask.Current.CorrectionIssueKeys, issueKey],
+                        Feedback = null, MayApply = false, Actions = [], PendingConflict = null,
+                        Message = $"正在进行有限的方案纠正（问题 {priorForIssue + 1}/2，任务 {recoveryTask.Current.CorrectionIssueKeys.Length + 1}/5）：{correctionText}"
+                    });
+                    request = request with { CorrectionFeedback = correctionText };
+                    Report($"AI 方案未通过本地校验，正在按校验类别请求有限纠正（同类最多 2 次，任务总计最多 5 次）；已回报用量 {spent:N0} token。");
+                }
+                if (!requestCompleted) break;
+                // Correction feedback applies to one bounded retry only, never to later diagnoses.
+                if (request.CorrectionFeedback is not null) request = request with { CorrectionFeedback = null };
+                if (replyFailure is AiReplyFailure.InvalidJson or AiReplyFailure.InvalidStructure
+                    && recoveryTask.Current.CorrectionIssueKeys.Length >= 5)
+                    Report("自动纠正已达到本任务 5 次上限，不再继续请求。");
+                if (replyFailure is AiReplyFailure.InvalidJson or AiReplyFailure.InvalidStructure
+                    && recoveryTask.Current.CorrectionIssueKeys.Count(k => k == replyFailure.ToString()) >= 2)
+                    Report("同类 AI 回复格式问题已自动纠正 2 次仍未通过，不再继续请求。");
+                if (replyFailure == AiReplyFailure.InvalidPlan && recoveryTask.Current.CorrectionIssueKeys.Length >= 5)
+                    Report("自动纠正已达到本任务 5 次上限，不再继续请求。");
+                else if (replyFailure == AiReplyFailure.InvalidPlan
+                    && recoveryTask.Current.CorrectionIssueKeys.Count(k => k == $"InvalidPlan:{recoveryTask.Current.Feedback?.PlanIssue ?? AiPlanIssue.None}") >= 2)
+                    Report("同类方案问题已自动纠正 2 次仍未通过，不再继续请求。");
                 spent = recoveryTask.Current.ReportedTokens;
                 unknown = recoveryTask.Current.UnknownUsage;
                 unknownReserve = recoveryTask.Current.ReservedTokens;
                 pendingReserve = 0;
-                var usage = reply.Usage is { Valid: true } validUsage ? validUsage : null;
-                if (usage is null) Report("服务未回报有效 token 用量，已保留预估占用，未视为零消耗。");
+                if (usage is null) Report("服务未回报有效 token 用量；实际用量未知，预估仅单独留档，不视为零，也不会继续发起 AI 请求。");
                 startupFailure = recoveryTask.Current.Feedback?.StartupFailure;
                 replyFailure = recoveryTask.Current.Feedback?.ReplyFailure ?? AiReplyFailure.None;
                 analysis = reply.Succeeded && reply.Response is { } liveResponse
@@ -598,10 +672,15 @@ public sealed class LevelOneMaintenance
                 progress?.Report(new(attempts, replyFailure == AiReplyFailure.None
                     ? "已收到 AI 响应，正在校验。" : "AI 返回错误，已停止自动排序。", spent)
                     { ReportText = replyText });
-                // A valid zero-input report still counts toward the budget, but cannot calibrate input size.
-                if (usage is { Input: > 0 }) estimator.Observe(estimate, usage);
-                if (limits.TokenLimitReached((long)spent + unknownReserve) || usage?.Output > request.OutputTokenLimit)
-                { Stop("已回报用量与未回报预估已达到预算，或服务未遵守输出上限，已停止后续请求。"); break; }
+                if (usage is null)
+                {
+                    var diagnosis = replyFailure != AiReplyFailure.None || reply.ServiceError is not null
+                        ? "\n" + ReplyFailureDescription() : "";
+                    Stop("本次请求用量未知，已停止自动调整，避免把未知用量当作零或继续消耗；原排序及日志已保留。" + diagnosis);
+                    break;
+                }
+                if (limits.TokenLimitReached(spent) || usage.Output > request.OutputTokenLimit)
+                { Stop("服务回报的实际用量已达到预算，或服务未遵守输出上限；已停止后续请求。"); break; }
                 deadline.Token.ThrowIfCancellationRequested();
                 if (!reply.Succeeded || reply.Response is null || replyFailure != AiReplyFailure.None || reply.ServiceError is not null)
                 {
@@ -810,7 +889,8 @@ public sealed class LevelOneMaintenance
             }
             var canApply = validated is { CanApply: true }
                 && (!testOriginalFirst || SafeToAct(report) && !cyclePlanBlocked)
-                && !limits.TokenLimitReached((long)nextSpent + nextReserve)
+                && usage is not null
+                && !limits.TokenLimitReached(nextSpent)
                 && (usage is null || request.OutputTokenLimit is null || usage.Output <= request.OutputTokenLimit)
                 && AllowsStartupActions(report, reply.Response!)
                 && report.Errors.Count > 0
@@ -824,9 +904,20 @@ public sealed class LevelOneMaintenance
                 conflict = conflicts.Conflicts.Select(c => RuntimeConflictResolution.FromReport(c, report,
                     catalogue, current, request.RetainedMods, version)?.RuntimeEvidence).FirstOrDefault(c => c is not null);
             var signature = MaintenanceFailureSignature.Create(report);
+            var repeatsTestedOrder = validated is { CanApply: true }
+                && seen.Any(order => order.SequenceEqual(validated.After, StringComparer.OrdinalIgnoreCase));
+            var invalidPlan = validated is { Rejected.Count: > 0 } && !(testOriginalFirst && actions is { Count: 0 })
+                || repeatsTestedOrder
+                // During a bounded correction, a syntactically valid but non-executable/empty
+                // proposal is itself a failed correction; classify it so the same-issue cap applies.
+                || request.CorrectionFeedback is not null && reply.Succeeded && actions is not null
+                    && (validated is null || !validated.CanApply);
             var failureKind = AiReplyFailureText.ServiceFailureKind(reply.ServiceError, reply.Failure != AiReplyFailure.None ? reply.Failure
                 : actions is null ? AiReplyFailure.Unspecified
-                : validated is { Rejected.Count: > 0 } && !(testOriginalFirst && actions.Count == 0) ? AiReplyFailure.InvalidPlan : AiReplyFailure.None);
+                : invalidPlan ? AiReplyFailure.InvalidPlan : AiReplyFailure.None);
+            var failurePlanIssue = failureKind == AiReplyFailure.InvalidPlan
+                ? validated?.Issue is { } issue and not AiPlanIssue.None ? issue : AiPlanIssue.Action
+                : AiPlanIssue.None;            var feedback = checkpoint.Feedback ?? MaintenanceFeedback.Capture(checkpoint.Attempts, current, report, FeedbackContext());
             return checkpoint with { Phase = AiTaskPhase.ReplySaved, ReportedTokens = nextSpent,
                 DiagnosedFailures = signature is null ? checkpoint.DiagnosedFailures
                     : checkpoint.DiagnosedFailures.Append(signature).Distinct(StringComparer.Ordinal).ToArray(),
@@ -834,11 +925,13 @@ public sealed class LevelOneMaintenance
                     ? checkpoint.DiagnosedErrors.Concat(report.ErrorSignatures).Distinct(StringComparer.Ordinal).Take(20000).ToArray()
                     : checkpoint.DiagnosedErrors,
                 OutputBudgetExhausted = failureKind == AiReplyFailure.OutputLimit,
+                CorrectionPlanPendingVerification = checkpoint.CorrectionPlanPendingVerification
+                    || canApply && checkpoint.CorrectionIssueKeys.Length > 0 && !string.IsNullOrWhiteSpace(request.CorrectionFeedback),
                 UnknownUsage = unknown || usage is null, ReservedTokens = nextReserve, LastUsage = usage,
-                Feedback = checkpoint.Feedback! with { ReplyReceived = true,
+                Feedback = feedback with { ReplyReceived = true,
                     ServiceError = reply.ServiceError?.CopyValidated(),
                     ReplyFailure = failureKind,
-                    PlanIssue = failureKind == AiReplyFailure.InvalidPlan ? validated?.Issue ?? AiPlanIssue.None : AiPlanIssue.None,
+                    PlanIssue = failurePlanIssue,
                     // Display-only summary survives a recovery checkpoint; execution still
                     // requires separately validated actions and technical evidence.
                     Analysis = reply.Succeeded && reply.Response is { } text
@@ -884,7 +977,7 @@ public sealed class LevelOneMaintenance
                 ? " 服务未遵守输出上限。" : "")
             + " 已停止自动排序，不再进行本地换位、试排除、游戏复测或后续 AI 请求。原排序及本轮日志已保留；请检查 AI 设置及错误原因后重新开始。已回报用量按实记录，未回报用量仍记为未知，不自动重复请求。";
         async Task<bool> TryTrialAsync(MaintenanceGameReport report, IReadOnlyList<string>? cycleMembers = null,
-            bool readFailure = false, bool suspectedFailure = false)
+            bool readFailure = false, bool suspectedFailure = false, IReadOnlyList<TrialExclusion>? candidateOverride = null)
         {
             deadline.Token.ThrowIfCancellationRequested();
             if (!readFailure && TryCopyFallback(report)) throw new MaintenancePauseException("本轮关联项将先自动换用其他副本进行对照；未试排除模组。");
@@ -901,10 +994,10 @@ public sealed class LevelOneMaintenance
                     : "当前会话尚不满足可恢复试排除的执行条件。";
                 return false;
             }
-            var candidates = readFailure
+            var candidates = candidateOverride ?? (readFailure
                 ? MetadataReadFailureTrials.Candidates(report, catalogue, current, request.RetainedMods, version, attempts)
                 : suspectedFailure ? SuspectedModFailureTrials.Candidates(report, catalogue, current, request.RetainedMods, version, attempts)
-                : TrialExclusionPlanning.Candidates(report, catalogue, current, request.RetainedMods, version, attempts, cycleMembers);
+                : TrialExclusionPlanning.Candidates(report, catalogue, current, request.RetainedMods, version, attempts, cycleMembers));
             TrialExclusion? trial = null;
             AiOrderPlan? plan = null;
             foreach (var candidate in candidates)
@@ -927,7 +1020,7 @@ public sealed class LevelOneMaintenance
                     : "已检查全部关联候选，均违反排序约束或已测试过，未重复执行。";
                 return false;
             }
-            var batch = !readFailure && !suspectedFailure && cycleMembers is null
+            var batch = candidateOverride is null && !readFailure && !suspectedFailure && cycleMembers is null
                 ? TrialExclusionPlanning.Batch(report, catalogue, current, request.RetainedMods, version, trial) : [trial];
             if (batch.Length > 1)
             {
@@ -951,7 +1044,8 @@ public sealed class LevelOneMaintenance
             current = plan.After.ToArray();
             seen.Add(current);
             Save(AiTaskPhase.Paused, clearFeedback: true);
-            Report((readFailure ? MetadataReadFailureTrials.ReadFailureRemovalReason + "："
+            Report((batch.Any(t => t.CascadingFailureRemoval) ? "移除前序故障项后发现可唯一归属的新红字，连带验证："
+                : readFailure ? MetadataReadFailureTrials.ReadFailureRemovalReason + "："
                 : suspectedFailure ? "疑似故障模组验证：临时停用 " : batch.Length > 1 ? $"合并试排除 {batch.Length} 组独立错误关联项，一次复测：" : "临时试排除：")
                 + string.Join("、", batch.SelectMany(t => t.RemovedIds).Select(id => ModDisplayName.Resolve(catalogue, version, id)))
                 + (readFailure ? "；正在复测，结束后由桌面会话结算此移出范围。" : "；尚未证明各项根因。结束后恢复原排序，移除仍按用户设置确认。")

@@ -82,8 +82,12 @@ public sealed class AiTokenEstimator(string applicationDirectory)
 
     private static string Profile(AiSettings settings, int? outputLimit)
     {
+        if (AiClient.ConfigurationProblem(settings) is { } problem)
+            throw new ArgumentException(problem, nameof(settings));
         settings = settings.Normalize();
-        var endpoint = new Uri(settings.Endpoint);
+        if (!Uri.TryCreate(settings.Endpoint, UriKind.Absolute, out var endpoint)
+            || endpoint.Scheme is not ("http" or "https"))
+            throw new ArgumentException("AI 地址无效，请检查 AI 设置后重试。", nameof(settings));
         // Query strings may contain credentials. Neither they nor API keys enter history.
         var identity = endpoint.GetLeftPart(UriPartial.Path) + "\n" + settings.Model + "\n"
             + (outputLimit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "uncapped");

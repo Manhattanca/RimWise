@@ -44,6 +44,30 @@ internal static class AiTokenEstimationChecks
             }
             throw new Exception("Invalid usage accepted");
         });
+        check("Missing AI endpoint or model is reported instead of crashing token estimation", () =>
+        {
+            foreach (var invalid in new[]
+            {
+                settings with { Endpoint = "" },
+                settings with { Model = "" }
+            })
+            {
+                try { estimator.Estimate(request with { Settings = invalid }, 4096); }
+                catch (ArgumentException ex) when (ex.Message.Contains("请先填写 AI 地址和模型名称", StringComparison.Ordinal))
+                { continue; }
+                throw new Exception("Incomplete AI configuration did not produce a user-facing validation error");
+            }
+        });
+        check("Malformed or unsupported AI endpoint is reported instead of crashing token estimation", () =>
+        {
+            foreach (var endpoint in new[] { "not a URL", "file:///C:/private", "ftp://example.com/api" })
+            {
+                try { estimator.Estimate(request with { Settings = settings with { Endpoint = endpoint } }, 4096); }
+                catch (ArgumentException ex) when (ex.Message.Contains("AI 地址", StringComparison.Ordinal))
+                { continue; }
+                throw new Exception($"Invalid AI endpoint was not safely rejected: {endpoint}");
+            }
+        });
     }
 
     private static void Assert(bool condition)

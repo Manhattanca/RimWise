@@ -41,6 +41,10 @@ internal static class DetailsSmokeCheck
         var framework = vm.Rows.Single(row => row.PackageId == "example.framework");
         vm.SelectedRow = building;
         await vm.PreviewLoading;
+        window.UpdateLayout();
+        if (!window.SelectedModNameText.IsReadOnly || window.SelectedModNameText.IsUndoEnabled
+            || window.SelectedModNameText.Text != building.Name)
+            throw new InvalidOperationException("Selected mod title must remain read-only while allowing text selection and copying.");
         if (vm.SelectedPreview is not BitmapSource { PixelWidth: 480, PixelHeight: 180 }
             || vm.SelectedDirectory != Path.Combine(paths.LocalModsDirectory, "建筑")
             || !vm.HasSelectedWorkshopLink || !vm.SelectedWorkshopLink.EndsWith("id=123456789"))

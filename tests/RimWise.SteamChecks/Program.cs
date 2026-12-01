@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using RimWise.Integration.Steam;
 
 if (File.Exists(Path.Combine(AppContext.BaseDirectory, "helper-session-fixture.txt"))
@@ -11,6 +11,38 @@ if (File.Exists(Path.Combine(AppContext.BaseDirectory, "helper-session-fixture.t
 if (args.Length == 2 && args[0] == "--fast-update-live-probe")
 {
     await FastUpdateChecks.ProbeLiveAsync(args[1]);
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--unsubscribe-protocol-checks")
+{
+    var passed = new List<string>(); var failures = new List<string>();
+    UnsubscribeProtocolChecks.Run((name, test) =>
+    {
+        try { test(); passed.Add(name); Console.WriteLine("PASS " + name); }
+        catch (Exception ex) { failures.Add(name + ": " + ex); Console.WriteLine("FAIL " + name + ": " + ex.Message); }
+    });
+    Console.WriteLine(JsonSerializer.Serialize(new { Passed = passed.Count, Failed = failures.Count, Checks = passed, Failures = failures }));
+    Environment.ExitCode = failures.Count == 0 ? 0 : 1;
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--steam-activity-checks")
+{
+    var passed = new List<string>(); var failures = new List<string>();
+    SteamActivityChecks.Run((name, test) =>
+    {
+        try { test(); passed.Add(name); Console.WriteLine("PASS " + name); }
+        catch (Exception ex) { failures.Add(name + ": " + ex); Console.WriteLine("FAIL " + name + ": " + ex); }
+    });
+    Console.WriteLine(JsonSerializer.Serialize(new { Passed = passed.Count, Failed = failures.Count, Checks = passed, Failures = failures }));
+    Environment.ExitCode = failures.Count == 0 ? 0 : 1;
+    return;
+}
+
+if (args.Length == 1 && args[0] == "--steam-activity-probe")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new SteamActivityMonitor().Inspect()));
     return;
 }
 
@@ -179,13 +211,19 @@ if (args.Length == 1 && args[0] == "--lifecycle-probe")
 
 if (args.Length == 1 && args[0] == "--ai-response-checks")
 {
-    var results = new List<string>();
-    DeepSeekCompatibilityChecks.Run((name, test) => { test(); results.Add(name); });
-    DeepSeekOutputBudgetChecks.Run((name, test) => { test(); results.Add(name); });
-    ProviderOutputLimitChecks.Run((name, test) => { test(); results.Add(name); });
-    DeepSeekMaintenanceChecks.Run((name, test) => { test(); results.Add(name); });
-    AiResponseFormatChecks.Run((name, test) => { test(); results.Add(name); });
-    Console.WriteLine(JsonSerializer.Serialize(new { Passed = results.Count, Checks = results }));
+    var results = new List<string>(); var failures = new List<string>();
+    void Record(string name, Action test)
+    {
+        try { test(); results.Add(name); }
+        catch (Exception ex) { failures.Add(name + ": " + ex); }
+    }
+    DeepSeekCompatibilityChecks.Run(Record);
+    DeepSeekOutputBudgetChecks.Run(Record);
+    ProviderOutputLimitChecks.Run(Record);
+    DeepSeekMaintenanceChecks.Run(Record);
+    AiResponseFormatChecks.Run(Record);
+    Console.WriteLine(JsonSerializer.Serialize(new { Passed = results.Count, Failed = failures.Count, Checks = results, Failures = failures }));
+    Environment.ExitCode = failures.Count == 0 ? 0 : 1;
     return;
 }
 
@@ -278,6 +316,8 @@ Check("Unconfirmed subscription is never success", () =>
     throw new Exception("Unconfirmed accepted");
 });
 DependencyChecks.Run(Check);
+UnsubscribeProtocolChecks.Run(Check);
+SteamActivityChecks.Run(Check);
 OfflineSortingChecks.Run(Check);
 DiagnosticSummaryChecks.Run(Check);
 GameLifecycleChecks.Run(Check);

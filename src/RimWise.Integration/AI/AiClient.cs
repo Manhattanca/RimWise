@@ -28,6 +28,9 @@ public sealed record AiRequest(
     public AiLogContext? LogContext { get; init; }
     public IReadOnlyList<AiModRequirementFact> ModRequirements { get; init; } = [];
     public IReadOnlyList<RimWise.Core.CustomOrderRule> OrderRules { get; init; } = [];
+    // Fixed, locally generated feedback only; provider replies and raw logs are never copied here.
+    public string? CorrectionFeedback { get; init; }
+    public bool HasVerifiedCorrectionLesson { get; init; }
 }
 
 public sealed record AiClientResult(

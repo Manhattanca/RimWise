@@ -69,12 +69,13 @@ internal static class ProviderOutputLimitChecks
                 try { wrongPolicy.Validate(); throw new Exception("Unknown old ceiling record accepted"); }
                 catch (InvalidDataException) { }
             });
-        check("Missing usage stays unknown with an estimate, never becomes free usage or an enforced estimate ceiling", () =>
+        check("Missing usage stays unknown and stops further sorting instead of being treated as zero", () =>
         {
-            var root = NewRoot(); using var handler = new Handler(false, "stop", output: 65000, omitUsage: true);
-            var result = Run(Request("api.deepseek.com", "deepseek-flash"), handler, new Session(), Limits, root);
-            Assert(result.Outcome == MaintenanceOutcome.Passed && result.HasUnknownUsage && result.ReportedTokens == 0
-                && handler.Calls == 1, result.Message);
+            var root = NewRoot(); using var handler = new Handler(false, "stop", output: 65000, omitUsage: true); var session = new Session();
+            var result = Run(Request("api.deepseek.com", "deepseek-flash"), handler, session, Limits, root);
+            Assert(result.Outcome == MaintenanceOutcome.Stopped && result.HasUnknownUsage && result.ReportedTokens == 0
+                && handler.Calls == 1 && session.Applies == 0 && session.Tests == 1
+                && result.Message.Contains("用量未知"), result.Message);
             var saved = new AiTaskRecoveryStore(root).Inspect().Single().Checkpoint!;
             Assert(saved.UnknownUsage && saved.ReservedTokens > 0 && saved.UsageRequests.Single() is { ResponseReceived: true, Usage: null });
             var estimate = new AiTokenEstimator(root).Estimate(Request("api.deepseek.com", "deepseek-flash"));

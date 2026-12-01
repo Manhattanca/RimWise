@@ -173,14 +173,15 @@ public partial class MainWindow
         if (contextBatchRunning) return;
         var targets = ContextInstallations(ModSource.Workshop);
         if (targets.Length == 0) return;
-        if (MessageDialog.Show(this, $"将取消订阅以下 {targets.Length} 个模组：\n{DescribeTargets(targets)}\n\n仅处理所选创意工坊模组，Steam 将管理下载文件的移除。是否继续？",
+        if (MessageDialog.Show(this, $"将取消订阅以下 {targets.Length} 个模组：\n{DescribeTargets(targets)}\n\n仅处理所选创意工坊模组，Steam 将管理下载文件的移除。确认后，软件会在左下角等待 Steam 启动并连续空闲，再一次性提交请求；检测到游戏、Steam 前台操作或下载活动时不会提交。是否继续？",
                 "取消创意工坊订阅", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
         var completed = 0;
         var failures = new List<string>();
         contextBatchRunning = true;
+        using var waitCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var acceptProgress = true;
         try
         {
-            EnsureGameClosed();
             foreach (var mod in targets)
             {
                 ValidateContextRemoval(mod);
@@ -189,24 +190,68 @@ public partial class MainWindow
             }
             if (sender is MenuItem item) item.IsEnabled = false;
             var client = new SteamWorkshopClient(AppContext.BaseDirectory);
-            foreach (var mod in targets)
+            var modsById = targets.GroupBy(mod => mod.WorkshopId, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            var ids = modsById.Keys.ToArray();
+            IProgress<string> progress = new Progress<string>(message =>
             {
-                ViewModel.Status = $"正在取消订阅 {completed + failures.Count + 1}/{targets.Length}：{mod.Name}";
-                try
+                if (!acceptProgress) return;
+                var separator = message.IndexOf('：');
+                if (separator <= 0 || !modsById.TryGetValue(message[..separator], out var mod))
                 {
-                    EnsureGameClosed(); ValidateContextRemoval(mod);
-                    if (ViewModel.Rows.Any(row => SameInstallation(row.Match?.UniqueInstallation, mod)))
-                        throw new InvalidOperationException("等待期间已加入排序，请先移出。");
-                    await client.UnsubscribeAsync(mod.WorkshopId, CancellationToken.None); completed++;
+                    ViewModel.Status = message;
+                    return;
                 }
-                catch (Exception ex) when (IsContextOperationError(ex)) { failures.Add(mod.Name + "：" + ex.Message); }
+                ViewModel.Status = $"正在取消订阅：{mod.Name} · {message[(separator + 1)..]}";
+            });
+
+            var activityMonitor = new SteamActivityMonitor();
+            while (true)
+            {
+                await SteamIdleCoordinator.WaitUntilIdleAsync(
+                    token => Task.Run(activityMonitor.Inspect, token), progress, waitCancellation.Token);
+                waitCancellation.Token.ThrowIfCancellationRequested();
+                foreach (var id in ids)
+                {
+                    var mod = modsById[id];
+                    ValidateContextRemoval(mod);
+                    if (ViewModel.Rows.Any(row => SameInstallation(row.Match?.UniqueInstallation, mod)))
+                        throw new InvalidOperationException("等待期间有模组加入当前排序，请先移出后重试。");
+                }
+                var finalActivity = await Task.Run(activityMonitor.Inspect, waitCancellation.Token);
+                if (finalActivity.State != SteamActivityState.Idle)
+                {
+                    progress.Report(finalActivity.Detail);
+                    continue;
+                }
+                EnsureGameClosed();
+                break;
             }
-            ViewModel.Status = $"Steam 已确认取消 {completed}/{targets.Length} 个订阅";
+            ViewModel.Status = $"Steam 已连续空闲确认，正在一次性提交 {ids.Length} 项请求；提交期间请暂勿启动游戏或操作 Steam…";
+            IReadOnlyList<WorkshopUnsubscribeResult> results;
+            try { results = await client.UnsubscribeManyAsync(ids, progress, waitCancellation.Token); }
+            catch (Exception ex) when (IsContextOperationError(ex))
+            {
+                acceptProgress = false;
+                failures.AddRange(ids.Select(id => modsById[id].Name + "：" + ex.Message));
+                results = [];
+            }
+            acceptProgress = false;
+            foreach (var result in results)
+            {
+                if (result.Success) completed++;
+                else failures.Add(modsById[result.Id].Name + "：" + result.Error);
+            }
+            ViewModel.Status = $"Steam 已确认取消 {completed}/{ids.Length} 个订阅";
             ShowContextFailures(failures);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+            acceptProgress = false;
         }
         catch (Exception ex) when (IsContextOperationError(ex))
         { ViewModel.Status = "取消订阅未确认：" + ex.Message; }
-        finally { contextBatchRunning = false; if (completed > 0) _ = RestartScanAsync(); }
+        finally { contextBatchRunning = false; if (completed > 0 && !lifetime.IsCancellationRequested) _ = RestartScanAsync(); }
     }
 
     private ModInstallation[] ContextInstallations(ModSource source)

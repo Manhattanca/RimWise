@@ -9,11 +9,15 @@ namespace RimWise.Integration.Steam;
 public sealed record WorkshopItemState(string Id, bool Subscribed, bool Installed, string Directory,
     bool Downloading = false, bool DownloadPending = false, ulong BytesDownloaded = 0, ulong BytesTotal = 0);
 public sealed record WorkshopSearchItem(string Id, string Title, uint ConsumerAppId);
+public sealed record WorkshopUnsubscribeResult(string Id, bool Success, string? Error);
 
 /// <summary>Async owner of the bundled Steam client bridge. No game or user DLL is loaded.</summary>
 public sealed class SteamWorkshopClient(string applicationDirectory)
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, MaxDepth = 8 };
+
+    public static SteamClientPresence GetClientPresence() => SteamActivityMonitor.GetClientPresence();
+    public static bool IsSteamGameInstallation(string gameDirectory) => SteamGameLaunch.IsSteamInstallation(gameDirectory);
 
     public Task<IReadOnlyList<WorkshopItemState>> InventoryAsync(CancellationToken token) => RunAsync("inventory", [], null, token);
     // Only checks client login/app ownership; never enumerates or changes subscriptions.
@@ -69,6 +73,15 @@ public sealed class SteamWorkshopClient(string applicationDirectory)
         => RunAsync("wait-download", [id], progress, token);
     public Task<IReadOnlyList<WorkshopItemState>> UnsubscribeAsync(string id, CancellationToken token)
         => RunAsync("unsubscribe", [id], null, token);
+    public async Task<IReadOnlyList<WorkshopUnsubscribeResult>> UnsubscribeManyAsync(string[] ids,
+        IProgress<string>? progress, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        // Submit the whole selection through one short-lived Steamworks session. The bridge waits
+        // for all per-item callbacks together, avoiding process restarts and serial batch waits.
+        var reply = await RunProtocolAsync("unsubscribe-many", ids, progress, token);
+        return ParseUnsubscribeResult(reply.Line, ids, reply.ExitCode);
+    }
 
     public async Task<IReadOnlyList<WorkshopSearchItem>> SearchAsync(string text, CancellationToken token)
     {
@@ -101,7 +114,8 @@ public sealed class SteamWorkshopClient(string applicationDirectory)
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(operation == "watch-downloads" ? Timeout.InfiniteTimeSpan : operation == "ready" ? TimeSpan.FromSeconds(30)
             : operation is "subscribe" or "wait-download" ? TimeSpan.FromMinutes(17)
-            : operation is "enqueue-many" or "collection" ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(150));
+            : operation is "enqueue-many" or "collection" ? TimeSpan.FromMinutes(5)
+            : operation == "unsubscribe-many" ? TimeSpan.FromMinutes(3) : TimeSpan.FromSeconds(150));
         using var process = Process.Start(start) ?? throw new IOException("无法启动 Steam 组件。");
         try
         {
@@ -124,7 +138,7 @@ public sealed class SteamWorkshopClient(string applicationDirectory)
                     if (result is not null) throw new IOException("Steam 组件返回了重复结果。");
                     result = line;
                 }
-                else if (kind == "progress" && operation is "subscribe" or "enqueue" or "wait-download" or "enqueue-many" or "collection" or "watch-downloads")
+                else if (kind == "progress" && operation is "subscribe" or "enqueue" or "wait-download" or "enqueue-many" or "collection" or "watch-downloads" or "unsubscribe-many")
                 {
                     var id = json.RootElement.GetProperty("Id").GetString();
                     if (!ids.Contains(id, StringComparer.Ordinal)) throw new IOException("Steam 组件返回了无关项目。");
@@ -139,15 +153,30 @@ public sealed class SteamWorkshopClient(string applicationDirectory)
             if (result is null) throw new IOException("Steam 组件未返回可核对结果，请确认 Steam 已登录。");
             using var reply = JsonDocument.Parse(result);
             var success = reply.RootElement.GetProperty("Success").GetBoolean();
-            DiagnosticEventLog.Current?.Record("steam", operation, $"ids={string.Join(',', ids)}; success={success}; "
-                + (success ? "" : reply.RootElement.GetProperty("Error").GetString()));
+            var summary = "";
+            if (operation == "unsubscribe-many" && reply.RootElement.TryGetProperty("Items", out var unsubscribeItems)
+                && unsubscribeItems.ValueKind == JsonValueKind.Array)
+            {
+                var outcomes = unsubscribeItems.EnumerateArray().ToArray();
+                var confirmed = outcomes.Count(item => item.TryGetProperty("Success", out var itemSuccess)
+                    && itemSuccess.ValueKind == JsonValueKind.True);
+                success &= confirmed == ids.Length;
+                summary = $"confirmed={confirmed}; failed={outcomes.Length - confirmed}; ";
+            }
+            DiagnosticEventLog.Current?.Record("steam", operation, $"ids={string.Join(',', ids)}; success={success}; {summary}"
+                + (success ? "" : reply.RootElement.TryGetProperty("Error", out var failure) ? failure.GetString() : "partial or unconfirmed item result"));
             return (result, process.ExitCode);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new IOException(operation == "ready"
-                ? "Steam 就绪检查超时，请确认 Steam 已启动、已登录且拥有环世界后重试。未开始游戏测试，也未更改订阅。"
-                : "Steam 尚未确认操作完成。已发出的订阅可能仍在下载，请刷新或恢复任务核对。");
+            var message = operation switch
+            {
+                "ready" => "Steam 就绪检查超时，请确认 Steam 已启动、已登录且拥有环世界后重试。未开始游戏测试，也未更改订阅。",
+                "unsubscribe-many" => "Steam 未能在时限内确认这批取消订阅；其中部分请求可能已生效。请刷新订阅清单核对后再继续。",
+                "unsubscribe" => "Steam 未能确认取消订阅结果；请刷新订阅清单核对后再继续。",
+                _ => "Steam 尚未确认操作完成。已发出的订阅可能仍在下载，请刷新或恢复任务核对。"
+            };
+            throw new IOException(message);
         }
         finally
         {
@@ -169,6 +198,24 @@ public sealed class SteamWorkshopClient(string applicationDirectory)
             throw new IOException("Steam 搜索返回了无效项目。");
         foreach (var item in items) ValidateId(item.Id);
         return items;
+    }
+
+    internal static IReadOnlyList<WorkshopUnsubscribeResult> ParseUnsubscribeResult(string line, string[] ids, int exitCode)
+    {
+        using var json = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = 8 });
+        var root = json.RootElement;
+        if (!root.GetProperty("Success").GetBoolean())
+            throw new IOException(root.TryGetProperty("Error", out var error) ? error.GetString() : "Steam 取消订阅失败。");
+        if (exitCode != 0 || root.GetProperty("Operation").GetString() != "unsubscribe-many")
+            throw new IOException("Steam 取消订阅结果与操作不一致。");
+        var results = root.GetProperty("Items").Deserialize<WorkshopUnsubscribeResult[]>(Json)
+            ?? throw new IOException("Steam 未返回取消订阅结果。");
+        var expected = ids.ToHashSet(StringComparer.Ordinal);
+        if (results.Length != ids.Length || results.Any(result => result is null
+            || !expected.Remove(result.Id) || result.Success && !string.IsNullOrEmpty(result.Error)
+            || !result.Success && (string.IsNullOrWhiteSpace(result.Error) || result.Error.Length > 2048)))
+            throw new IOException("Steam 返回了重复、缺失或无效的取消订阅结果。");
+        return results;
     }
 
     internal static IReadOnlyList<WorkshopItemState> ParseResult(string line, string operation, string[] ids, int exitCode)

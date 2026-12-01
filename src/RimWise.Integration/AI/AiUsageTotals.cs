@@ -4,7 +4,9 @@ namespace RimWise.Integration.AI;
 public sealed record AiUsageTotals(long ReportedTokens, long UnreportedReservation,
     int UnknownTasks, int ActiveTasks, int DamagedTasks)
 {
-    public long BudgetOccupancy => checked(ReportedTokens + UnreportedReservation);
+    // Only provider-reported tokens count as actual usage. Unknown-use reservations remain
+    // visible for audit, but are never presented as measured consumption.
+    public long BudgetOccupancy => ReportedTokens;
 
     public static AiUsageTotals Read(AiTaskRecoveryStore store)
     {

@@ -239,16 +239,28 @@ public static class AiOrderPlanner
         }
         if (current.Select(id => Resolve(id)?.Directory ?? id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != current.Count)
             rejected.Add("排序含同一安装的重复标识。");
-        // Validate the proposed result against the same trusted graph as the
-        // automatic preparation, including deferred advisory cycles. A separate
-        // pairwise check would reject the same cycles again at apply time.
+        // Explicit user-required rules remain hard constraints. Catalogue dependency
+        // edges and advisory load-before/load-after hints are not allowed to silently
+        // rewrite or veto an AI proposal: they can be incomplete or wrong for a
+        // runtime-specific failure. The game test is the arbiter for an otherwise
+        // structurally safe AI order.
+        foreach (var rule in rules.Where(r => r.Enabled && r.Required))
+        {
+            var before = IndexOfRuleEndpoint(rule.Before);
+            var after = IndexOfRuleEndpoint(rule.After);
+            if (before >= 0 && after >= 0 && before >= after)
+                Reject(AiPlanIssue.Constraints, $"未满足用户指定的强制顺序：{rule.Before} 应在 {rule.After} 之前。");
+        }
+        // Keep local sorter diagnostics for visibility, but never substitute its
+        // result for the AI order. Its output is advisory for this AI-controlled,
+        // game-tested path; failing this secondary analysis alone must not stop a run.
         if (rejected.Count == 0)
         {
             var verified = new LoadOrderSorter().Validate(catalogue, current, version, version, rules, deferAdvisoryCycles: true, allowUnreadableMetadata: true);
             notices.AddRange(verified.Diagnostics.Where(d => d.Code is "OrderingCycleDeferred" or "InsertionOrderAdjusted")
                 .Select(d => d.Message).Distinct());
-            if (!verified.Complete) Reject(AiPlanIssue.Constraints, verified.FailureReason ?? "无法验证 AI 排序结果。");
-            else if (verified.Changed) Reject(AiPlanIssue.Constraints, "AI 排序仍违反必要前置、模组声明或自定义规则的先后关系，请重新生成建议。");
+            if (!verified.Complete || verified.Changed)
+                notices.Add("本地排序规则与 AI 提议存在差异；为避免本地启发式覆盖 AI，本轮保留 AI 顺序并交由游戏测试验证。");
         }
         return new(original, rejected.Count == 0 ? current.ToArray() : original,
             Fingerprint(original, catalogue, retained, rules, version), rejected.Distinct().ToArray(), notices.ToArray())
@@ -256,6 +268,8 @@ public static class AiOrderPlanner
 
         ModInstallation? Resolve(string id) => catalogue.Resolve(id, version).UniqueInstallation;
         ModInstallation? ResolveDependency(string id) => Resolve(id) ?? (catalogue.FindPackage(id) is { Count: 1 } candidates ? candidates[0] : null);
+        int IndexOfRuleEndpoint(string endpoint) => current.FindIndex(id => id.Equals(endpoint, StringComparison.OrdinalIgnoreCase)
+            || Resolve(id)?.PackageId.Equals(endpoint, StringComparison.OrdinalIgnoreCase) == true);
     }
 
     public static HashSet<string> DependencyClosure(IEnumerable<string> seeds, ModCatalogue catalogue, GameVersion? version)

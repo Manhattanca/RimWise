@@ -201,14 +201,30 @@ internal static class BatchEditingSmokeCheck
             await Idle();
             Check(window.OrderGrid.SelectedItems.Count == 300 && Math.Abs(orderScroll.VerticalOffset - offset) < 0.01,
                 "Ctrl+A changed the active viewport.");
+            vm.SelectOrderRows([vm.Rows[149]], vm.Rows[149]);
+            await Idle();
+            var orderIndex = window.OrderGrid.Items.IndexOf(window.OrderGrid.SelectedItem);
             KeyPress(window.OrderGrid, Key.Down);
             await Idle();
-            Check(orderScroll.VerticalOffset > offset && window.OrderGrid.SelectedItems.Count == 300,
-                $"Down must scroll without collapsing the group: before={offset}, after={orderScroll.VerticalOffset}, selected={window.OrderGrid.SelectedItems.Count}, modifiers={Keyboard.Modifiers}.");
+            Check(window.OrderGrid.SelectedItems.Count == 1
+                && window.OrderGrid.Items.IndexOf(window.OrderGrid.SelectedItem) == orderIndex + 1,
+                "Down must select the next enabled mod rather than scroll the list.");
+            KeyPress(window.OrderGrid, Key.NumPad8);
+            await Idle();
+            Check(window.OrderGrid.Items.IndexOf(window.OrderGrid.SelectedItem) == orderIndex,
+                "Numpad 8 must select the previous enabled mod.");
             KeyPress(window.OrderGrid, Key.Up);
             await Idle();
-            Check(Math.Abs(orderScroll.VerticalOffset - offset) < 0.01 && vm.SelectedOrderRows.Count == 300,
-                "Up must reverse scrolling without changing selection.");
+            Check(window.OrderGrid.Items.IndexOf(window.OrderGrid.SelectedItem) == orderIndex - 1,
+                "Up must select the previous enabled mod.");
+            window.OrderGrid.SelectedItem = window.OrderGrid.Items[0];
+            await Idle();
+            KeyPress(window.OrderGrid, Key.NumPad8);
+            await Idle();
+            Check(window.OrderGrid.Items.IndexOf(window.OrderGrid.SelectedItem) == 0,
+                "Previous selection must stop at the first enabled mod.");
+            Check(orderScroll.VerticalOffset >= offset,
+                "Selecting a row should keep the selected enabled mod visible.");
             Load();
             var many = new ModCatalogue(Enumerable.Range(1, 300).Select(i => new ModInstallation(
                 Path.Combine(fixture, "scroll" + i), "scroll" + i, ModSource.Local, "",
@@ -227,16 +243,24 @@ internal static class BatchEditingSmokeCheck
             await Idle();
             Check(window.AvailableGrid.SelectedItems.Count == 300 && Math.Abs(availableScroll.VerticalOffset - offset) < 0.01,
                 "Inactive Ctrl+A changed viewport.");
-            KeyPress(window.AvailableGrid, Key.Down);
+            vm.SelectAvailableRows([vm.AvailableMods[149]], vm.AvailableMods[149]);
             await Idle();
-            Check(availableScroll.VerticalOffset > offset && vm.SelectedAvailableRows.Count == 300,
-                "Inactive Down changed the group or did not scroll.");
+            var availableIndex = window.AvailableGrid.Items.IndexOf(window.AvailableGrid.SelectedItem);
+            KeyPress(window.AvailableGrid, Key.NumPad2);
+            await Idle();
+            Check(window.AvailableGrid.SelectedItems.Count == 1
+                && window.AvailableGrid.Items.IndexOf(window.AvailableGrid.SelectedItem) == availableIndex + 1,
+                "Numpad 2 must select the next inactive mod rather than scroll the list.");
+            KeyPress(window.AvailableGrid, Key.Up);
+            await Idle();
+            Check(window.AvailableGrid.Items.IndexOf(window.AvailableGrid.SelectedItem) == availableIndex,
+                "Up must return to the previous inactive mod.");
             var wheelOffset = availableScroll.VerticalOffset;
             availableScroll.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120)
                 { RoutedEvent = Mouse.MouseWheelEvent });
             await Idle();
-            Check(vm.SelectedAvailableRows.Count == 300 && availableScroll.VerticalOffset > wheelOffset,
-                "Mouse wheel failed to scroll the selected group.");
+            Check(availableScroll.VerticalOffset > wheelOffset,
+                "Mouse wheel failed to keep scrolling the available-mod list.");
             // Include the real failure shape: a directory with disabled metadata beside valid mods.
             var disabled = Path.Combine(fixture, "未识别 CE 补丁", "About");
             Directory.CreateDirectory(disabled);

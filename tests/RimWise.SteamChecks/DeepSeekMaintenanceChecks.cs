@@ -120,6 +120,51 @@ internal static class DeepSeekMaintenanceChecks
             Assert(result.Outcome == MaintenanceOutcome.Stopped && handler.Calls == 1 && session.Applies == 0
                 && result.Message.Contains("未提出可执行") && session.Orders.Count == 1, result.Message);
         });
+        check("DeepSeek gets a bounded evidence-based retry after an empty executable-action response", () =>
+        {
+            string[] order = [Core, "leaf.mod", "base.mod"];
+            var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod", "base.mod"), Mod("base.mod")]);
+            using var handler = new Handler(Answer([]), Answer([Move("base.mod", 2)]));
+            var session = new Session(n => n == 1 ? Failure() : new(true, []));
+            var result = Run(Request(order, catalogue), catalogue, handler, session);
+            Assert(result.Outcome == MaintenanceOutcome.Passed && handler.Calls == 2
+                && session.Applies == 1 && session.Orders.Count == 2
+                && session.Orders[1].SequenceEqual([Core, "base.mod", "leaf.mod"])
+                && !PayloadContains(handler.Payloads[0], "上一条回复成功返回")
+                && PayloadContains(handler.Payloads[1], "上一条回复成功返回")
+                && result.ReportedTokens == 60, result.Message);
+        });
+        check("DeepSeek empty-action recovery is capped at two requests for the same issue", () =>
+        {
+            string[] order = [Core, "leaf.mod", "base.mod"];
+            var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod", "base.mod"), Mod("base.mod")]);
+            using var handler = new Handler(Answer([]), Answer([]), Answer([]));
+            var session = new Session(_ => Failure());
+            var result = Run(Request(order, catalogue), catalogue, handler, session);
+            Assert(result.Outcome == MaintenanceOutcome.Stopped && handler.Calls == 3
+                && session.Applies == 0 && session.Orders.Count == 1
+                && result.ReportedTokens == 90, result.Message);
+        });
+        check("GPT empty actions do not trigger the DeepSeek-only recovery request", () =>
+        {
+            string[] order = [Core, "leaf.mod", "base.mod"];
+            var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod", "base.mod"), Mod("base.mod")]);
+            using var handler = new Handler(Answer([]), Answer([Move("base.mod", 2)]));
+            var session = new Session(_ => Failure());
+            var result = Run(Request(order, catalogue, "gpt-test"), catalogue, handler, session);
+            Assert(result.Outcome == MaintenanceOutcome.Stopped && handler.Calls == 1
+                && session.Applies == 0 && !PayloadContains(handler.Payload!, "上一条回复成功返回"), result.Message);
+        });
+        check("DeepSeek does not retry empty actions without safe diagnosable evidence", () =>
+        {
+            string[] order = [Core, "leaf.mod", "base.mod"];
+            var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod", "base.mod"), Mod("base.mod")]);
+            using var handler = new Handler(Answer([]), Answer([Move("base.mod", 2)]));
+            var session = new Session(_ => Failure() with { CanDiagnose = false });
+            var result = Run(Request(order, catalogue), catalogue, handler, session);
+            Assert(result.Outcome == MaintenanceOutcome.Stopped && handler.Calls == 1
+                && session.Applies == 0 && !PayloadContains(handler.Payload!, "上一条回复成功返回"), result.Message);
+        });
         check("A live-provider conflict with an extra reason field remains a single atomic schema rejection", () =>
         {
             string[] order = [Core, "leaf.mod", "base.mod"];
@@ -297,9 +342,10 @@ internal static class DeepSeekMaintenanceChecks
     private sealed class Handler(params string[] answers) : HttpMessageHandler
     {
         internal int Calls; internal string? Payload;
+        internal readonly List<string> Payloads = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Calls++; Assert(Calls <= 3); Payload = await request.Content!.ReadAsStringAsync(token);
+            Calls++; Assert(Calls <= 3); Payload = await request.Content!.ReadAsStringAsync(token); Payloads.Add(Payload);
             var answer = answers[Math.Min(Calls - 1, answers.Length - 1)];
             return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new
             { choices = new[] { new { message = new { content = answer }, finish_reason = "stop" } },

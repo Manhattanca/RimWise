@@ -74,7 +74,16 @@ internal static class SuspectedModFailureChecks
                 Assert(category == "mod" ? result.Outcome == MaintenanceOutcome.Passed && result.TrialExclusions.Count == 1
                     : result.Outcome == MaintenanceOutcome.Stopped && result.TrialExclusions.Count == 0 && session.Applies == 0, result.Message);
             });
-        foreach (var code in new[] { "GameLogError", "GamePatchFailure", "VersionNotDeclared", "VersionUnsupported", "UnknownWarning" })
+        check("Specific mod-failure evidence can be privately tested when startup itself is not reorderable", () =>
+        {
+            var failure = Failure() with { StartupVerified = false,
+                StartupFailure = new(new("ProbeCompleted", true, false, [new("MissingConfiguredFaction", "FactionFixture")]), []) };
+            var session = new Session(n => n == 1 ? failure : new(true, []));
+            var result = Run(new Client(category: "mod"), session);
+            Assert(result.Outcome == MaintenanceOutcome.Passed && result.TrialExclusions.Count == 1
+                && result.TrialExclusions[0].SelectedId == "fault.mod" && session.Orders.Count == 2,
+                "Concrete enabled-mod failure evidence was blocked only because a separate startup check was non-orderable: " + result.Message);
+        });        foreach (var code in new[] { "GameLogError", "GamePatchFailure", "VersionNotDeclared", "VersionUnsupported", "UnknownWarning" })
             check(code + " alone never starts suspected-damage verification", () =>
             {
                 Assert(Candidates(Failure(code: code)).Count == 0);
@@ -119,6 +128,37 @@ internal static class SuspectedModFailureChecks
                 };
                 Assert(Candidates(report).Count == 0);
             });
+        check("AI-linked mod evidence can authorize a reversible trial when startup evidence cannot authorize reordering", () =>
+        {
+            var report = Failure() with { StartupVerified = false,
+                StartupFailure = new(new("ProbeCompleted", false, false, [new("MissingType")]), []) };
+            var client = new Client();
+            var session = new Session(n => n == 1 ? report : new(true, []));
+            var result = Run(client, session);
+            Assert(result.Outcome == MaintenanceOutcome.Passed && result.TrialExclusions.Single().SuspectedFailureVerification
+                && session.Applies == 1 && result.OriginalRestored && result.TrialExclusions[0].RemovedIds.Contains("fault.mod"), result.Message);
+        });
+        check("Non-mod AI diagnosis cannot enable startup-failure trials without order authority", () =>
+        {
+            var report = Failure() with { StartupVerified = false,
+                StartupFailure = new(new("ProbeCompleted", false, false, [new("MissingType")]), []) };
+            var client = new Client(category: "unknown"); var session = new Session(_ => report);
+            var result = Run(client, session);
+            Assert(result.Outcome == MaintenanceOutcome.Stopped && session.Applies == 0
+                && result.TrialExclusions.Count == 0 && client.Calls == 1, result.Message);
+        });        check("Non-orderable startup evidence permits private trials only with explicit mod diagnosis", () =>
+        {
+            var report = Failure() with { StartupVerified = false,
+                StartupFailure = new(new("ProbeCompleted", true, false, [new("MissingConfiguredFaction")]), []) };
+            Assert(Candidates(report).Count == 0);
+            Assert(Candidates(report, allowWithoutOrderAuthority: true).Count == 1);
+            var environment = report with { StartupFailure = new(new("ProbeCompleted", true, false,
+                [new("GraphicsDriverUnavailable")]), []) };
+            Assert(Candidates(environment, allowWithoutOrderAuthority: true).Count == 0);
+            var mismatch = report with { StartupFailure = new(new("ProbeCompleted", true, false,
+                [new("TestOrderMismatch")]), []) };
+            Assert(Candidates(mismatch, allowWithoutOrderAuthority: true).Count == 0);
+        });
         check("Valid AI reorders take precedence over suspected-failure exclusion", () =>
         {
             string[] order = [Core, "fault.mod", "healthy.mod"];
@@ -352,8 +392,9 @@ internal static class SuspectedModFailureChecks
         }, new JsonSerializerOptions { WriteIndented = true }));
     }
     private static IReadOnlyList<TrialExclusion> Candidates(MaintenanceGameReport report, ModCatalogue? catalogue = null,
-        string[]? order = null, string[]? retained = null) =>
-        SuspectedModFailureTrials.Candidates(report, catalogue ?? Catalogue(), order ?? Order, retained ?? [], Version, 1);
+        string[]? order = null, string[]? retained = null, bool allowWithoutOrderAuthority = false) =>
+        SuspectedModFailureTrials.Candidates(report, catalogue ?? Catalogue(), order ?? Order, retained ?? [], Version, 1,
+            allowWithoutOrderAuthority);
     private sealed class Handler : HttpMessageHandler
     {
         internal int Calls;

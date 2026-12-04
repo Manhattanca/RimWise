@@ -5,24 +5,24 @@
         WindowStartupLocation="CenterOwner">
     <Border Padding="20" Background="{DynamicResource PageBrush}"><Grid>
         <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-        <DataGrid Style="{StaticResource ModListGrid}" RowHeight="NaN" x:Name="IssuesGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False"
-                  SelectionMode="Single" SelectionUnit="FullRow" GridLinesVisibility="None" HeadersVisibility="Column"
+        <DataGrid Style="{StaticResource ModListGrid}" RowHeight="NaN" MinRowHeight="42" x:Name="IssuesGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False"
+                  SelectionMode="Single" SelectionUnit="FullRow" GridLinesVisibility="None" HeadersVisibility="Column" AlternationCount="2"
                   Background="{DynamicResource PanelBrush}" Foreground="{DynamicResource TextBrush}"
-                  RowBackground="{DynamicResource PanelBrush}" AlternatingRowBackground="{DynamicResource AlternateBrush}"
-                  BorderBrush="{DynamicResource BorderBrush}" MouseDoubleClick="Issue_DoubleClick" SelectionChanged="Selection_Changed">
+                  RowBackground="{DynamicResource ListSurfaceBrush}" AlternatingRowBackground="{DynamicResource ListAlternateBrush}"
+                  BorderBrush="{DynamicResource BorderBrush}" SelectionChanged="Selection_Changed"
+                  EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
             <DataGrid.Columns>
-                <DataGridTemplateColumn Header="模组" Width="190"><DataGridTemplateColumn.CellTemplate><DataTemplate>
-                    <StackPanel><TextBlock Text="{Binding ModName}" TextWrapping="Wrap" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding Identifier}" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" FontSize="12" /></StackPanel>
+                <DataGridTextColumn Header="#" Width="52" Binding="{Binding Number}" IsReadOnly="True" />
+                <DataGridTemplateColumn Header="模组" Width="230"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+                    <TextBlock Text="{Binding ModName}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-                <DataGridTemplateColumn Header="原因" Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate>
-                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
+                <DataGridTemplateColumn Header="问题说明" Width="*"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,5" />
                 </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
             </DataGrid.Columns>
-        </DataGrid>
-        <TextBlock x:Name="EmptyNotice" Text="没有此类问题" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{DynamicResource MutedBrush}" />
+        </DataGrid>        <TextBlock x:Name="EmptyNotice" Text="没有此类问题" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{DynamicResource MutedBrush}" />
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-            <Button x:Name="LocateButton" Content="定位模组" IsEnabled="False" Click="Locate_Click" />
+            <Button x:Name="LocateButton" Content="定位模组" IsEnabled="False" Click="Locate_Click" ToolTip="双击问题行也可直接定位到对应模组" />
             <Button Content="关闭" IsCancel="True" Click="Close_Click" />
         </StackPanel>
     </Grid></Border>

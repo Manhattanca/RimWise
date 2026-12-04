@@ -87,7 +87,7 @@ internal static class SortingAndRefreshSmokeCheck
                 "Cycle did not report participants without changing history.");
             var issues = window.OpenIssues(DiagnosticSeverity.Error);
             await Idle(issues);
-            Assert(issues.IssuesGrid.Items.Cast<DiagnosticRow>().Count(row => row.Diagnostic.Code == "OrderingCycle") == 2,
+            Assert(issues.IssuesGrid.Items.OfType<RimWise.Desktop.Views.OrderIssueDisplayRow>().Count(row => row.Source.Diagnostic.Code == "OrderingCycle") == 2,
                 "Cycle reasons missing from bottom error summary.");
             PrototypeSmokeCheck.SavePreview(issues, Path.Combine(output, "循环排序原因.png"));
             issues.Close();

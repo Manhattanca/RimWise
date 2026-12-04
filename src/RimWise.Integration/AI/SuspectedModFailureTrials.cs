@@ -10,10 +10,11 @@ internal static class SuspectedModFailureTrials
 
     internal static IReadOnlyList<TrialExclusion> Candidates(MaintenanceGameReport report,
         ModCatalogue catalogue, IReadOnlyList<string> order, IReadOnlyList<string> retained,
-        GameVersion version, int attempt)
+        GameVersion version, int attempt, bool allowModEvidenceWithoutOrderAuthority = false)
     {
         if (!report.CanDiagnose || report.Errors.Count == 0
-            || report.StartupFailure?.Context is { EnvironmentFailure: true } or { CanAdjustOrder: false }
+            || report.StartupFailure?.Context.EnvironmentFailure == true
+            || report.StartupFailure?.Context.CanAdjustOrder == false && !allowModEvidenceWithoutOrderAuthority
             || report.StartupFailure?.Context.Evidence.Any(e => e.Code == "TestOrderMismatch") == true)
             return [];
         var failures = report.DiagnosticFacts.Where(f => IsFailureCode(f.Code))

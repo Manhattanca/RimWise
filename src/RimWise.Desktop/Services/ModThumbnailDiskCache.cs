@@ -47,7 +47,7 @@ internal static class ModThumbnailDiskCache
     internal static string Stamp(ModInstallation mod)
     {
         ScopedPaths.Ordinary(mod.Directory, true);
-        foreach (var name in new[] { "Preview.png", "Preview.jpg", "Preview.jpeg" })
+        foreach (var name in new[] { "Preview.gif", "Preview.png", "Preview.jpg", "Preview.jpeg" })
         {
             var path = ScopedPaths.Ordinary(Path.Combine(mod.Directory, "About", name));
             var info = new FileInfo(path);

@@ -471,7 +471,7 @@
                         <TextBlock DockPanel.Dock="Top" Text="模组资料" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,16" />
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Margin="0,0,8,0">
-                                <Image x:Name="ModPreview" Source="{Binding SelectedPreview}" Stretch="Uniform" MaxHeight="176" Margin="0,0,0,12"
+                                <Image x:Name="ModPreview" motion:GifPreviewBehavior.Animation="{Binding SelectedPreviewAnimation}" Stretch="Uniform" MaxHeight="176" Margin="0,0,0,12"
                                        Visibility="{Binding HasSelectedPreview, Converter={StaticResource BooleanVisibility}}" />
                                 <TextBox x:Name="SelectedModNameText" Text="{Binding SelectedName, Mode=OneWay}" FontSize="18" FontWeight="SemiBold"
                                          TextWrapping="Wrap" AcceptsReturn="True" IsReadOnly="True" IsUndoEnabled="False" IsReadOnlyCaretVisible="False"

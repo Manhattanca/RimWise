@@ -30,8 +30,18 @@ internal static class ImportAndThumbnailSmokeCheck
         var pixels = Enumerable.Repeat((byte)120, 480 * 180 * 3).ToArray();
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(480, 180, 96, 96, PixelFormats.Bgr24, null, pixels, 480 * 3)));
-        using (var stream = File.Create(Path.Combine(a.Directory, "About", "Preview.png"))) encoder.Save(stream);
-        File.Copy(Path.Combine(a.Directory, "About", "Preview.png"), Path.Combine(c.Directory, "About", "Preview.png"));
+        using var firstFrameStream = new MemoryStream();
+        encoder.Save(firstFrameStream);
+        firstFrameStream.Position = 0;
+        var firstFrameDecoder = new BitmapImage(); firstFrameDecoder.BeginInit(); firstFrameDecoder.CacheOption = BitmapCacheOption.OnLoad;
+        firstFrameDecoder.StreamSource = firstFrameStream; firstFrameDecoder.EndInit(); firstFrameDecoder.Freeze();
+        var gif = new GifBitmapEncoder();
+        gif.Frames.Add(GifFrame(firstFrameDecoder, 8));
+        var secondFrame = BitmapSource.Create(480, 180, 96, 96, PixelFormats.Bgra32, null,
+            Enumerable.Repeat(unchecked((int)0xffff2020), 480 * 180).ToArray(), 480 * 4);
+        gif.Frames.Add(GifFrame(secondFrame, 8));
+        using (var stream = File.Create(Path.Combine(a.Directory, "About", "Preview.gif"))) gif.Save(stream);
+        File.Copy(Path.Combine(a.Directory, "About", "Preview.gif"), Path.Combine(c.Directory, "About", "Preview.gif"));
         File.WriteAllText(Path.Combine(b.Directory, "About", "Preview.png"), "malformed preview");
         ModScanResult Scan(params ModInstallation[] mods) => new(new(null, "", ""), new(1, 7), new(mods), []);
         var imported = Path.Combine(root, "当前 存档.rws");
@@ -138,7 +148,16 @@ internal static class ImportAndThumbnailSmokeCheck
                     Assert(ReferenceEquals(parent.Children[0], thumbnail), "Cover appears after source badge");
                     var image = ((Image)thumbnail.Child).Source as BitmapSource;
                     if (thumbnail.Installation?.PackageId is "a.mod" or "c.mod")
+                    {
                         Assert(image is { IsFrozen: true, PixelWidth: <= 64, PixelHeight: <= 64 }, "Cover missing or decoded without bounds");
+                        if (thumbnail.Installation.PackageId == "a.mod")
+                        {
+                            var center = new byte[4];
+                            image!.CopyPixels(new Int32Rect(image.PixelWidth / 2, image.PixelHeight / 2, 1, 1), center, 4, 0);
+                            Assert(center[0] is >= 100 and <= 140 && center[1] is >= 100 and <= 140 && center[2] is >= 100 and <= 140,
+                                "Animated GIF thumbnail must use its gray first frame, not its red second frame");
+                        }
+                    }
                     else Assert(image is null, "Invalid image did not degrade safely");
                 }
             }
@@ -148,7 +167,7 @@ internal static class ImportAndThumbnailSmokeCheck
         recycled.Installation = a; var previous = recycled.ImageLoading;
         recycled.Installation = b; await previous; await recycled.ImageLoading;
         Assert(((Image)recycled.Child).Source is null, "Recycled cell retained stale image");
-        using (var exclusive = new FileStream(Path.Combine(a.Directory, "About", "Preview.png"), FileMode.Open, FileAccess.Read, FileShare.None)) { }
+        using (var exclusive = new FileStream(Path.Combine(a.Directory, "About", "Preview.gif"), FileMode.Open, FileAccess.Read, FileShare.None)) { }
         checks.Add("Day/night both lists have bounded lazy covers before badges with no tooltip, invalid and recycled images safe");
         await ThumbnailCacheSmokeCheck.RunAsync(output, checks);
 
@@ -199,6 +218,12 @@ internal static class ImportAndThumbnailSmokeCheck
             "Different declared file version blocked import or hid normal warnings");
         checks.Add("File version differences are advisory and do not block import");
         vm.MarkExported();
+    }
+    private static BitmapFrame GifFrame(BitmapSource source, ushort delay)
+    {
+        var metadata = new BitmapMetadata("gif");
+        metadata.SetQuery("/grctlext/Delay", delay);
+        return BitmapFrame.Create(source, null, metadata, null);
     }
     private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
     {

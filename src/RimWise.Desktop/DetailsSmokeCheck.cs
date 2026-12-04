@@ -28,7 +28,18 @@ internal static class DetailsSmokeCheck
         }
         var image = new RenderTargetBitmap(480, 180, 96, 96, PixelFormats.Pbgra32);
         image.Render(visual);
-        Save(image, Path.Combine(about, "Preview.png"));
+        var gif = new GifBitmapEncoder();
+        gif.Frames.Add(GifFrame(image, 6));
+        var secondVisual = new DrawingVisual();
+        using (var drawing = secondVisual.RenderOpen())
+        {
+            drawing.DrawRectangle(new SolidColorBrush(Color.FromRgb(30, 66, 72)), null, new Rect(0, 0, 480, 180));
+            drawing.DrawRectangle(new SolidColorBrush(Color.FromRgb(210, 90, 72)), null, new Rect(160, 55, 160, 100));
+        }
+        var secondImage = new RenderTargetBitmap(480, 180, 96, 96, PixelFormats.Pbgra32);
+        secondImage.Render(secondVisual);
+        gif.Frames.Add(GifFrame(secondImage, 9));
+        using (var stream = File.Create(Path.Combine(about, "Preview.gif"))) gif.Save(stream);
         File.WriteAllText(Path.Combine(paths.LocalModsDirectory, "闲置武器", "About", "Preview.png"), "invalid preview");
         var huge = BitmapSource.Create(9000, 1, 96, 96, PixelFormats.Bgr24, null, new byte[27000], 27000);
         Save(huge, Path.Combine(paths.LocalModsDirectory, "闲置建筑", "About", "Preview.png"));
@@ -45,7 +56,7 @@ internal static class DetailsSmokeCheck
         if (!window.SelectedModNameText.IsReadOnly || window.SelectedModNameText.IsUndoEnabled
             || window.SelectedModNameText.Text != building.Name)
             throw new InvalidOperationException("Selected mod title must remain read-only while allowing text selection and copying.");
-        if (vm.SelectedPreview is not BitmapSource { PixelWidth: 480, PixelHeight: 180 }
+        if (vm.SelectedPreview is not BitmapSource { PixelWidth: 480, PixelHeight: 180 } || vm.SelectedPreviewAnimation is not { Frames.Count: 2 }
             || vm.SelectedDirectory != Path.Combine(paths.LocalModsDirectory, "建筑")
             || !vm.HasSelectedWorkshopLink || !vm.SelectedWorkshopLink.EndsWith("id=123456789"))
             throw new InvalidOperationException("Preview, local mod path or PublishedFileId workshop link did not load.");
@@ -70,11 +81,14 @@ internal static class DetailsSmokeCheck
         vm.SelectedRow = building;
         await vm.PreviewLoading;
         window.UpdateLayout();
+        await Task.Delay(180);
+        if (ReferenceEquals(window.ModPreview.Source, vm.SelectedPreviewAnimation!.FirstFrame))
+            throw new InvalidOperationException("Selected GIF detail preview did not advance to its next frame.");
         if (window.ModPreview.ActualWidth <= 0 || window.ModPreview.ActualHeight <= 0)
             throw new InvalidOperationException("Local preview was not rendered.");
         PrototypeSmokeCheck.SavePreview(window, Path.Combine(output, "本地预览图与工坊链接.png"));
         // OnLoad must release the source file rather than holding a game/mod file lock.
-        using var exclusive = new FileStream(Path.Combine(paths.LocalModsDirectory, "建筑", "About", "Preview.png"),
+        using var exclusive = new FileStream(Path.Combine(paths.LocalModsDirectory, "建筑", "About", "Preview.gif"),
             FileMode.Open, FileAccess.Read, FileShare.None);
         CheckLocationOpening(vm.SelectedWorkshopUri!, vm.SelectedDirectory, output);
     }
@@ -112,6 +126,13 @@ internal static class DetailsSmokeCheck
         if (opener.OpenWorkshop(workshop) != WorkshopOpenResult.Failed || opener.OpenDirectory(directory))
             throw new InvalidOperationException("Failed shell navigation was reported as successful.");
         File.WriteAllText(Path.Combine(output, "location-opening.json"), "{\"Passed\":true,\"Checks\":7,\"RealSteamOrExplorerLaunch\":false}");
+    }
+
+    private static BitmapFrame GifFrame(BitmapSource image, ushort delay)
+    {
+        var metadata = new BitmapMetadata("gif");
+        metadata.SetQuery("/grctlext/Delay", delay);
+        return BitmapFrame.Create(image, null, metadata, null);
     }
 
     private static void Save(BitmapSource image, string path)

@@ -76,16 +76,16 @@ public partial class MainWindow
         return issuesWindow;
     }
 
-    private void LocateDiagnostic(DiagnosticRow issue)
+    private void LocateDiagnostic(DiagnosticRow issue, string targetIdentifier)
     {
-        var identifiers = issue.Diagnostic.AffectedIdentifiers.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var matching = ViewModel.Rows.Where(row => identifiers.Contains(row.PackageId)).ToArray();
-        if (matching.Length == 0) return;
-        // Re-resolve from current rows; never hold an index across imports, moves or rescans.
-        var next = (Array.IndexOf(matching, ViewModel.SelectedRow) + 1) % matching.Length;
+        if (!ViewModel.Diagnostics.Contains(issue)) return;
+        // Re-resolve by this display row target; never cycle across the other affected mods.
+        var target = ViewModel.Rows.FirstOrDefault(row =>
+            row.PackageId.Equals(targetIdentifier, StringComparison.OrdinalIgnoreCase));
+        if (target is null) return;
         ViewModel.SearchText = string.Empty;
-        ViewModel.SelectedRow = matching[next];
-        OrderGrid.ScrollIntoView(matching[next]);
+        ViewModel.SelectedRow = target;
+        OrderGrid.ScrollIntoView(target);
         OrderGrid.Focus();
     }
 }

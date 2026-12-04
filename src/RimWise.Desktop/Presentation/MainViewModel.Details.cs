@@ -14,6 +14,7 @@ public sealed partial class MainViewModel
     private long previewRevision;
     private CancellationTokenSource? previewCancellation;
     public ImageSource? SelectedPreview { get; private set; }
+    public ModPreview? SelectedPreviewAnimation { get; private set; }
     public bool HasSelectedPreview => SelectedPreview is not null;
     public Uri? SelectedWorkshopUri => ModPresentationFiles.WorkshopUri(SelectedInstallation);
     public string SelectedWorkshopLink => SelectedWorkshopUri?.AbsoluteUri ?? "";
@@ -28,6 +29,7 @@ public sealed partial class MainViewModel
         previewDirectory = mod?.Directory;
         CancelPreviewLoads();
         SelectedPreview = null;
+        SelectedPreviewAnimation = null;
         NotifyPreview();
         if (mod is null) return;
         var cancellation = new CancellationTokenSource();
@@ -39,9 +41,10 @@ public sealed partial class MainViewModel
     {
         try
         {
-            var image = await previews.LoadAsync(mod, cancellation.Token);
+            var preview = await previews.LoadAsync(mod, cancellation.Token);
             if (revision != previewRevision || cancellation.IsCancellationRequested) return;
-            SelectedPreview = image;
+            SelectedPreviewAnimation = preview;
+            SelectedPreview = preview?.FirstFrame;
             NotifyPreview();
         }
         catch (OperationCanceledException) { }
@@ -66,6 +69,7 @@ public sealed partial class MainViewModel
     private void NotifyPreview()
     {
         OnPropertyChanged(nameof(SelectedPreview));
+        OnPropertyChanged(nameof(SelectedPreviewAnimation));
         OnPropertyChanged(nameof(HasSelectedPreview));
     }
 }

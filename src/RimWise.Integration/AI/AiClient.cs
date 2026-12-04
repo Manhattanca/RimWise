@@ -30,6 +30,8 @@ public sealed record AiRequest(
     public IReadOnlyList<RimWise.Core.CustomOrderRule> OrderRules { get; init; } = [];
     // Fixed, locally generated feedback only; provider replies and raw logs are never copied here.
     public string? CorrectionFeedback { get; init; }
+    // One bounded DeepSeek-only recovery after a successful but actionless reply.
+    public bool DeepSeekActionRecovery { get; init; }
     public bool HasVerifiedCorrectionLesson { get; init; }
 }
 

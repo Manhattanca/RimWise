@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using RimWise.Core;
@@ -39,13 +40,55 @@ internal static class DiagnosticsSmokeCheck
                 || !first.DiagnosticTooltip.Contains("自定义规则") || !second.DiagnosticTooltip.Contains("自定义规则"))
                 throw new InvalidOperationException("Shared rule must count once and mark both affected mods.");
             var sharedDialog = window.OpenIssues(DiagnosticSeverity.Warning);
-            sharedDialog.IssuesGrid.SelectedItem = shared;
-            vm.SelectedRow = first;
+            var friendlyNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [first.PackageId] = "示例模组甲",
+                [second.PackageId] = "示例模组乙"
+            };
+            var projected = OrderIssuesWindow.CreateDisplayRows(shared, 1, friendlyNames);
+            if (projected.Count != 2
+                || projected.Select(row => row.ModName).Distinct().Count() != 2
+                || projected.Any(row => row.ModName.Contains("、", StringComparison.Ordinal)
+                    || row.ModName.Contains(first.PackageId, StringComparison.OrdinalIgnoreCase)
+                    || row.ModName.Contains(second.PackageId, StringComparison.OrdinalIgnoreCase)
+                    || row.Message.Contains(first.PackageId, StringComparison.OrdinalIgnoreCase)
+                    || row.Message.Contains(second.PackageId, StringComparison.OrdinalIgnoreCase)
+                    || row.Message.Contains("自定义规则", StringComparison.Ordinal)
+                    || row.Message.Contains("社区规则", StringComparison.Ordinal)))
+                throw new InvalidOperationException("Each affected mod must have its own readable issue row without package IDs or rule labels.");
+            var boundary = new DiagnosticRow(new CatalogueDiagnostic("CommunityLoadTopViolated", DiagnosticSeverity.Warning,
+                "社区规则：anchor.mod 应靠前加载，与 2 个已启用模组的位置不符：partner.one、partner.two", Identifier: "anchor.mod")
+                { RelatedIdentifiers = ["partner.one", "partner.two"] });
+            var boundaryRows = OrderIssuesWindow.CreateDisplayRows(boundary, 1, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["anchor.mod"] = "锚点模组", ["partner.one"] = "关联模组甲", ["partner.two"] = "关联模组乙"
+            });
+            if (boundaryRows.Count != 4
+                || boundaryRows.Any(row => row.ModName.Contains("、", StringComparison.Ordinal)
+                    || (row.Message.Contains("锚点模组", StringComparison.Ordinal)
+                        && row.Message.Contains("关联模组甲", StringComparison.Ordinal)
+                        && row.Message.Contains("关联模组乙", StringComparison.Ordinal)))
+                || boundaryRows.Select(row => row.TargetIdentifier).Distinct(StringComparer.OrdinalIgnoreCase).Count() != 3)
+                throw new InvalidOperationException("Multi-mod boundary diagnostics must split into individual mod rows and pairwise reasons.");
+            var sharedRows = sharedDialog.IssuesGrid.Items.Cast<OrderIssueDisplayRow>()
+                .Where(entry => ReferenceEquals(entry.Source, shared)).ToArray();
+            if (sharedRows.Length != 2 || sharedRows.Any(entry => entry.ModName.Contains("、", StringComparison.Ordinal)))
+                throw new InvalidOperationException("A shared two-mod issue was merged instead of rendered as one row per mod.");
+            var firstDisplay = sharedRows.Single(entry => entry.TargetIdentifier.Equals(first.PackageId, StringComparison.OrdinalIgnoreCase));
+            var secondDisplay = sharedRows.Single(entry => entry.TargetIdentifier.Equals(second.PackageId, StringComparison.OrdinalIgnoreCase));
+            sharedDialog.IssuesGrid.SelectedItem = firstDisplay;
+            vm.SelectedRow = second;
             sharedDialog.LocateButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            if (vm.SelectedRow != second) throw new InvalidOperationException("Shared issue did not locate its second endpoint.");
+            if (vm.SelectedRow != first) throw new InvalidOperationException("Issue row did not locate its own target mod.");
+            sharedDialog.IssuesGrid.SelectedItem = secondDisplay;
             sharedDialog.LocateButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            if (vm.SelectedRow != first) throw new InvalidOperationException("Shared issue did not cycle through its endpoints.");
-            sharedDialog.Close();
+            if (vm.SelectedRow != second) throw new InvalidOperationException("Second issue row did not locate its own target mod.");
+            await Idle(window);
+            if (sharedDialog.IssuesGrid.ItemContainerGenerator.ContainerFromItem(secondDisplay) is not DataGridRow sharedRow)
+                throw new InvalidOperationException("Issue row was not realized for the double-click navigation check.");
+            sharedRow.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Control.MouseDoubleClickEvent, Source = sharedRow });
+            if (vm.SelectedRow != second) throw new InvalidOperationException("Double-clicking an issue row did not locate its own mod.");            sharedDialog.Close();
             vm.SetCustomRules(originalRules);
 
             foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Dark })
@@ -57,14 +100,14 @@ internal static class DiagnosticsSmokeCheck
                 window.WarningsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 await Idle(window);
                 var dialog = window.OwnedWindows.OfType<OrderIssuesWindow>().Single();
-                if (dialog.IssuesGrid.Items.Count != vm.WarningCount
-                    || dialog.IssuesGrid.Items.Cast<DiagnosticRow>().Any(row => row.Diagnostic.Severity != DiagnosticSeverity.Warning))
+                if (dialog.IssuesGrid.Items.Count < vm.WarningCount
+                    || dialog.IssuesGrid.Items.Cast<OrderIssueDisplayRow>().Any(row => row.Source.Diagnostic.Severity != DiagnosticSeverity.Warning))
                     throw new InvalidOperationException("Warning summary did not show the warning mods.");
-                var warning = dialog.IssuesGrid.Items.Cast<DiagnosticRow>().First(row => row.Identifier.Length > 0);
+                var warning = dialog.IssuesGrid.Items.Cast<OrderIssueDisplayRow>().First(row => row.Source.Identifier.Length > 0);
                 dialog.IssuesGrid.SelectedItem = warning;
                 dialog.LocateButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 await Idle(window);
-                if (vm.SearchText.Length != 0 || !warning.Diagnostic.AffectedIdentifiers.Contains(vm.SelectedRow?.PackageId))
+                if (vm.SearchText.Length != 0 || !warning.TargetIdentifier.Equals(vm.SelectedRow?.PackageId, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Issue location did not clear search and select the current mod.");
 
                 var area = Descendants<Border>(window.OrderGrid).Single(item => item.Name == "DiagnosticHitArea" && item.DataContext == vm.SelectedRow);
@@ -83,8 +126,8 @@ internal static class DiagnosticsSmokeCheck
                 PrototypeSmokeCheck.SavePreview(dialog, Path.Combine(output, theme + "警告清单.png"));
                 window.ErrorsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 await Idle(window);
-                if (dialog.IssuesGrid.Items.Count != vm.ErrorCount
-                    || dialog.IssuesGrid.Items.Cast<DiagnosticRow>().Any(row => row.Diagnostic.Severity != DiagnosticSeverity.Error))
+                if (dialog.IssuesGrid.Items.Count < vm.ErrorCount
+                    || dialog.IssuesGrid.Items.Cast<OrderIssueDisplayRow>().Any(row => row.Source.Diagnostic.Severity != DiagnosticSeverity.Error))
                     throw new InvalidOperationException("Error summary did not show the error mods.");
                 PrototypeSmokeCheck.SavePreview(dialog, Path.Combine(output, theme + "错误清单.png"));
                 vm.Load(order.WithOrder(new LoadOrder([])), "空列表.xml");
@@ -93,7 +136,7 @@ internal static class DiagnosticsSmokeCheck
                     throw new InvalidOperationException("Open issue window retained obsolete entries after import.");
                 vm.Load(order, "ModsConfig.xml");
                 await Idle(window);
-                if (dialog.IssuesGrid.Items.Count != vm.ErrorCount)
+                if (dialog.IssuesGrid.Items.Count < vm.ErrorCount)
                     throw new InvalidOperationException("Open issue window did not follow refreshed diagnostics.");
                 dialog.Close();
             }

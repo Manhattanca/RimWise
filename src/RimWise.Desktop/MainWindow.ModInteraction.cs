@@ -132,15 +132,10 @@ public partial class MainWindow
             grid.SelectAll();
             return true;
         }
-        if (modifiers == ModifierKeys.None && key is Key.Up or Key.Down)
+        if (modifiers == ModifierKeys.None && key is Key.Up or Key.Down or Key.NumPad8 or Key.NumPad2)
         {
-            if (FindVisual<ScrollViewer>(grid) is { } scroll)
-            {
-                var lines = SystemParameters.WheelScrollLines;
-                if (lines < 0) { if (key == Key.Up) scroll.PageUp(); else scroll.PageDown(); }
-                else scroll.ScrollToVerticalOffset(scroll.VerticalOffset
-                    + (key == Key.Up ? -1 : 1) * lines * (double.IsFinite(grid.RowHeight) ? grid.RowHeight : 38));
-            }
+            var direction = key is Key.Up or Key.NumPad8 ? -1 : 1;
+            MoveModSelection(grid, direction);
             return true;
         }
         var command = grid == AvailableGrid && key is Key.Enter or Key.Right && modifiers == ModifierKeys.None ? ViewModel.AddToOrderCommand
@@ -150,6 +145,22 @@ public partial class MainWindow
         if (command is null) return modifiers == ModifierKeys.None && key is Key.Left or Key.Right;
         if (command.CanExecute(null)) command.Execute(null);
         return true;
+    }
+
+    private static void MoveModSelection(DataGrid grid, int direction)
+    {
+        if (grid.Items.Count == 0 || direction == 0) return;
+        var selectedIndex = grid.SelectedItem is null ? -1 : grid.Items.IndexOf(grid.SelectedItem);
+        var nextIndex = selectedIndex < 0
+            ? direction > 0 ? 0 : grid.Items.Count - 1
+            : Math.Clamp(selectedIndex + Math.Sign(direction), 0, grid.Items.Count - 1);
+        if (nextIndex == selectedIndex) return;
+
+        var next = grid.Items[nextIndex];
+        grid.SelectedItems.Clear();
+        grid.SelectedItem = next;
+        grid.CurrentCell = new DataGridCellInfo(next, grid.Columns[0]);
+        grid.ScrollIntoView(next);
     }
 
     private static DataGridRow? HitRow(DataGrid grid, object source) => source is DependencyObject element

@@ -478,6 +478,14 @@ internal static class AiSortingSmokeCheck
                     && !AutomaticSortingSession.NeedsLastOrderChoice(last.Maintenance with { OriginalRestored = false }),
                     "An unsafe or absent last order offered publication.");
             }
+            var unchangedStop = new AutomaticMaintenanceResult(new(MaintenanceOutcome.Stopped,
+                "AI 未提出可执行的新排序动作；原排序及日志已保留。", 1, 1, 20, false,
+                Order().ToArray(), true), null, []);
+            var unchangedNotice = AiSortingWindow.TerminalNotice(unchangedStop, false);
+            Assert(!unchangedStop.LastOrderDecisionRecorded && unchangedNotice is { Title: "自动排序未完成" }
+                && unchangedNotice.Value.Text.Contains("AI 未提出可执行的新排序动作", StringComparison.Ordinal),
+                "An unchanged-order fallback suppressed the automatic-stop reason instead of notifying the player.");
+            checks.Add("unchanged original order remains distinct from an explicit restore choice and shows its stop reason");
             checks.Add("cancelled, failed, token/attempt stopped tasks offer keep/save or restore; one-step undo, stale edits and unsafe recovery protected");
             Reset();
             var rereadRequest = AiSortingSession.CreateRequest(vm, settings, null);

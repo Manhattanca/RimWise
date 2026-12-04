@@ -388,10 +388,10 @@ public partial class AiSortingWindow
         }
         if (!AutomaticSortingSession.HasOrderChanges(plan.Before, plan.After))
         {
-            var unchangedResolved = automatic.ResolveLastOrder(result, keep: false);
+            // No order decision was made by the player. Keep the terminal warning visible.
             AppendAutomaticReport("\nAI 未提出有效排序调整；当前顺序与原排序相同，原排序保持不变。\n");
-            DiagnosticEventLog.Current?.Record("automatic-sorting", "last-order-decision", "keep=False; unchanged=true");
-            return unchangedResolved;
+            DiagnosticEventLog.Current?.Record("automatic-sorting", "unchanged-order-terminal", "show-stop-reason");
+            return result;
         }
         var preview = new OrderPreviewWindow(new(new(plan.Before), new(plan.After)), "保留最后一次自动排序？",
             result.Maintenance.Message + "\n\n最后顺序尚未验证通过，仍可能出现红字。下方列出位置变化、新增前置和临时移出项。"

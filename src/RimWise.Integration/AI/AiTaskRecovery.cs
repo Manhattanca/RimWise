@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text.Json;
 using RimWise.Integration.Safety;
 
@@ -120,7 +120,7 @@ public sealed record AiTaskCheckpoint(AiTaskKind Kind, AiTaskPhase Phase, string
             || OriginalOrder is null || CurrentOrder is null || Actions is null || SeenOrders is null
             || Actions.Length > 500 || Attempts < 0 || Requests < 0 || ReportedTokens < 0
             || CorrectionIssueKeys is null || CorrectionIssueKeys.Length > 5
-            || CorrectionIssueKeys.Any(k => k is not ("InvalidJson" or "InvalidStructure" or "InvalidPlan:Action" or "InvalidPlan:Target" or "InvalidPlan:Position" or "InvalidPlan:Dependency" or "InvalidPlan:Constraints" or "InvalidPlan:None"))
+            || CorrectionIssueKeys.Any(k => k is not ("InvalidJson" or "InvalidStructure" or "InvalidPlan:Action" or "InvalidPlan:Target" or "InvalidPlan:Position" or "InvalidPlan:Dependency" or "InvalidPlan:Constraints" or "InvalidPlan:None" or "DeepSeekNoExecutableAction"))
             || CorrectionIssueKeys.GroupBy(k => k, StringComparer.Ordinal).Any(group => group.Count() > 2)
             || ReservedTokens < 0 || Message is null || Message.Length > 2000
             || (Phase == AiTaskPhase.RequestPending && (!UnknownUsage || Requests == 0))

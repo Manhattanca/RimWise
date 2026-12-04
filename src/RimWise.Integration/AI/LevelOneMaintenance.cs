@@ -618,18 +618,26 @@ public sealed class LevelOneMaintenance
                     if (usage is { Input: > 0 }) estimator.Observe(estimate, usage);
                     replyFailure = recoveryTask.Current.Feedback?.ReplyFailure ?? AiReplyFailure.None;
                     var correctionFailure = replyFailure;
-                    if (correctionFailure == AiReplyFailure.None && request.CorrectionFeedback is not null
-                        && reply.Succeeded && (plan is null || !plan.CanApply))
+                    var retryDeepSeekNoAction = NeedsDeepSeekActionRecovery(request, reply, plan, report);
+                    if (retryDeepSeekNoAction)
+                        correctionFailure = AiReplyFailure.InvalidPlan;
+                    if (correctionFailure == AiReplyFailure.None && reply.Succeeded
+                        && (request.CorrectionFeedback is not null || request.DeepSeekActionRecovery)
+                        && (plan is null || !plan.CanApply))
                         correctionFailure = AiReplyFailure.InvalidPlan;
                     if (usage is null || limits.TokenLimitReached(spent) || usage.Output > request.OutputTokenLimit
                         || correctionFailure is not (AiReplyFailure.InvalidPlan or AiReplyFailure.InvalidJson or AiReplyFailure.InvalidStructure))
                         break;
 
-                    var issueKey = correctionFailure == AiReplyFailure.InvalidPlan
+                    var issueKey = retryDeepSeekNoAction || request.DeepSeekActionRecovery
+                        ? "DeepSeekNoExecutableAction"
+                        : correctionFailure == AiReplyFailure.InvalidPlan
                         ? $"InvalidPlan:{recoveryTask.Current.Feedback?.PlanIssue ?? AiPlanIssue.None}" : correctionFailure.ToString();
                     var priorForIssue = recoveryTask.Current.CorrectionIssueKeys.Count(k => k == issueKey);
                     if (priorForIssue >= 2 || recoveryTask.Current.CorrectionIssueKeys.Length >= 5) break;
-                    var correctionText = correctionFailure == AiReplyFailure.InvalidPlan
+                    var correctionText = retryDeepSeekNoAction || request.DeepSeekActionRecovery
+                        ? "DeepSeek 回复未包含可执行动作，正在进行有限的证据复核。"
+                        : correctionFailure == AiReplyFailure.InvalidPlan
                         ? AiReplyFailureText.Describe(replyFailure, recoveryTask.Current.Feedback?.PlanIssue ?? AiPlanIssue.None)
                         : AiReplyFailureText.Describe(replyFailure);
                     recoveryTask.Save(recoveryTask.Current with
@@ -639,12 +647,17 @@ public sealed class LevelOneMaintenance
                         Feedback = null, MayApply = false, Actions = [], PendingConflict = null,
                         Message = $"正在进行有限的方案纠正（问题 {priorForIssue + 1}/2，任务 {recoveryTask.Current.CorrectionIssueKeys.Length + 1}/5）：{correctionText}"
                     });
-                    request = request with { CorrectionFeedback = correctionText };
-                    Report($"AI 方案未通过本地校验，正在按校验类别请求有限纠正（同类最多 2 次，任务总计最多 5 次）；已回报用量 {spent:N0} token。");
+                    request = retryDeepSeekNoAction || request.DeepSeekActionRecovery
+                        ? request with { DeepSeekActionRecovery = true }
+                        : request with { CorrectionFeedback = correctionText };
+                    Report(retryDeepSeekNoAction || request.DeepSeekActionRecovery
+                        ? $"DeepSeek 未给出可执行排序动作，正在按当前错误证据有限复核（同类最多 2 次，任务总计最多 5 次）；已回报用量 {spent:N0} token。"
+                        : $"AI 方案未通过本地校验，正在按校验类别请求有限纠正（同类最多 2 次，任务总计最多 5 次）；已回报用量 {spent:N0} token。");
                 }
                 if (!requestCompleted) break;
                 // Correction feedback applies to one bounded retry only, never to later diagnoses.
-                if (request.CorrectionFeedback is not null) request = request with { CorrectionFeedback = null };
+                if (request.CorrectionFeedback is not null || request.DeepSeekActionRecovery)
+                    request = request with { CorrectionFeedback = null, DeepSeekActionRecovery = false };
                 if (replyFailure is AiReplyFailure.InvalidJson or AiReplyFailure.InvalidStructure
                     && recoveryTask.Current.CorrectionIssueKeys.Length >= 5)
                     Report("自动纠正已达到本任务 5 次上限，不再继续请求。");
@@ -926,7 +939,8 @@ public sealed class LevelOneMaintenance
                     : checkpoint.DiagnosedErrors,
                 OutputBudgetExhausted = failureKind == AiReplyFailure.OutputLimit,
                 CorrectionPlanPendingVerification = checkpoint.CorrectionPlanPendingVerification
-                    || canApply && checkpoint.CorrectionIssueKeys.Length > 0 && !string.IsNullOrWhiteSpace(request.CorrectionFeedback),
+                    || canApply && checkpoint.CorrectionIssueKeys.Length > 0
+                        && (!string.IsNullOrWhiteSpace(request.CorrectionFeedback) || request.DeepSeekActionRecovery),
                 UnknownUsage = unknown || usage is null, ReservedTokens = nextReserve, LastUsage = usage,
                 Feedback = feedback with { ReplyReceived = true,
                     ServiceError = reply.ServiceError?.CopyValidated(),
@@ -996,7 +1010,9 @@ public sealed class LevelOneMaintenance
             }
             var candidates = candidateOverride ?? (readFailure
                 ? MetadataReadFailureTrials.Candidates(report, catalogue, current, request.RetainedMods, version, attempts)
-                : suspectedFailure ? SuspectedModFailureTrials.Candidates(report, catalogue, current, request.RetainedMods, version, attempts)
+                : suspectedFailure ? SuspectedModFailureTrials.Candidates(report, catalogue, current, request.RetainedMods, version, attempts,
+                    allowModEvidenceWithoutOrderAuthority: suspectedFailure
+                        && recoveryTask?.Current.Feedback?.StartupFailure?.Diagnosis?.Category == "mod")
                 : TrialExclusionPlanning.Candidates(report, catalogue, current, request.RetainedMods, version, attempts, cycleMembers));
             TrialExclusion? trial = null;
             AiOrderPlan? plan = null;
@@ -1035,7 +1051,7 @@ public sealed class LevelOneMaintenance
             trials = trials.Concat(batch).ToArray();
             // Persist authority before the test adapter can apply it. This is deliberately separate
             // from user approvals and cannot authorize publication to the personal game configuration.
-            recoveryTask.Save(recoveryTask.Current with { TrialExclusions = trials, PendingConflict = null,
+            recoveryTask!.Save(recoveryTask.Current with { TrialExclusions = trials, PendingConflict = null,
                 MayApply = false, Actions = [], Message = readFailure ? MetadataReadFailureTrials.ReadFailureRemovalReason
                     : suspectedFailure ? "已记录疑似故障模组验证，临时停用关联项等待复测；尚未确认根因。" : "已记录临时试排除，等待复测；尚未确认根因。" });
             trialSession.AuthorizeTrialExclusions(trials);
@@ -1078,6 +1094,42 @@ public sealed class LevelOneMaintenance
                     CopyFallbackPackageId = copyFallbackPackageId };
     }
 
+    private static bool NeedsDeepSeekActionRecovery(AiRequest request, AiClientResult reply, AiOrderPlan? plan,
+        MaintenanceGameReport report)
+    {
+        // This recovery is deliberately isolated to DeepSeek models. Other providers keep
+        // their existing empty-action behavior and never receive the DeepSeek-specific prompt.
+        if (!AiChatCompatibility.IsDeepSeek(request.Settings.Model)
+            || !reply.Succeeded
+            || reply.Response is not { Actions.Count: 0, Conflicts.Count: 0 } response
+            || plan is { CanApply: true }
+            || report.Errors.Count == 0
+            || !HasRequiredOrderViolation(request)
+            || !SafeToAct(report)
+            || !AllowsStartupActions(report, response))
+            return false;
+
+        // A bounded evidence re-check is still subject to valid usage and existing issue/task caps.
+        return true;
+    }
+    private static bool HasRequiredOrderViolation(AiRequest request)
+    {
+        // Do not spend a DeepSeek retry on an empty plan when the current snapshot has
+        // no mechanically verifiable, actionable required-order defect. This avoids
+        // changing the established suspected-mod failure flow for non-orderable errors.
+        var context = AiOutboundContext.Create(request);
+        var positions = context.CurrentOrder.Select((id, index) => (id, index))
+            .ToDictionary(x => x.id, x => x.index, StringComparer.OrdinalIgnoreCase);
+        foreach (var fact in context.ModRequirements)
+        {
+            if (!positions.TryGetValue(fact.PackageId, out var owner)) continue;
+            if (fact.Dependencies.Any(dependency => positions.TryGetValue(dependency, out var dependencyIndex)
+                && dependencyIndex > owner)) return true;
+        }
+        return context.OrderRules.Any(rule => rule.Required && rule.OriginalOrderIndex is null
+            && positions.TryGetValue(rule.Before, out var before) && positions.TryGetValue(rule.After, out var after)
+            && before > after);
+    }
     private static bool SafeToAct(MaintenanceGameReport report) => report.CanDiagnose
         && report.StartupFailure?.Context.Evidence.Any(e => e.Code == "TestOrderMismatch") != true
         && MaintenanceFailureSignature.KnownNonOrderableRuntimeFailure(report) is null;

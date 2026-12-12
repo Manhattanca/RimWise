@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using RimWise.Desktop.Services;
 using RimWise.Integration.Game;
 using RimWise.Integration.Diagnostics;
 
@@ -12,7 +13,6 @@ public partial class AiSortingWindow
     internal async Task StartOfflineAsync()
     {
         if (closed || IsWorking || !IsOfflineMode || ownerLifetime.IsCancellationRequested) return;
-        MarkAutomaticSortingUsed();
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ownerLifetime);
         requestCancellation = cancellation;
         outcome = null;
@@ -34,9 +34,20 @@ public partial class AiSortingWindow
         var started = DateTimeOffset.UtcNow;
         var message = "";
         var succeeded = false;
-        DiagnosticEventLog.Current?.Record("offline-sorting", "started", "single-pass; no AI; no game test");
+        var declined = false;
+        SortingTaskCoordinator.Lease? sortingLease = null;
         try
         {
+            sortingLease = await AcquireSortingTaskAsync(cancellation.Token);
+            if (sortingLease is null)
+            {
+                declined = true;
+                message = "已保留当前排序任务，本次未启动。";
+                if (!closed) ResponseText.Text = message;
+                return;
+            }
+            MarkAutomaticSortingUsed();
+            DiagnosticEventLog.Current?.Record("offline-sorting", "started", "single-pass; no AI; no game test");
             if (prepareCatalogue is not null) await prepareCatalogue();
             cancellation.Token.ThrowIfCancellationRequested();
             if (session.ReadinessProblem is { } problem) throw new InvalidOperationException(problem);
@@ -89,12 +100,16 @@ public partial class AiSortingWindow
             try
             {
                 // This run owns no AI task or game session, even if another window uses AI.
-                lastLogRun = new(started, DateTimeOffset.UtcNow, [], []);
-                logStore.SaveRun(lastLogRun);
-                if (!closed && AutoSaveLogsToggle.IsChecked == true) await SaveLastLogsAsync(openFolder: false);
+                if (sortingLease is not null)
+                {
+                    lastLogRun = new(started, DateTimeOffset.UtcNow, [], []);
+                    logStore.SaveRun(lastLogRun);
+                    if (!closed && AutoSaveLogsToggle.IsChecked == true) await SaveLastLogsAsync(openFolder: false);
+                }
             }
             catch (Exception ex) when (IsExpectedError(ex))
             { if (!closed) LogStatusText.Text = "日志索引未保存：" + ex.Message; }
+            sortingLease?.Dispose();
             requestCancellation = null;
             if (!closed)
             {
@@ -103,8 +118,9 @@ public partial class AiSortingWindow
                 automaticResultRevision = editor.ContentRevision;
                 RefreshButtons();
             }
+            sortingLease?.Dispose();
         }
-        if (closed || ownerLifetime.IsCancellationRequested || cancellation.IsCancellationRequested) return;
+        if (declined || closed || ownerLifetime.IsCancellationRequested || cancellation.IsCancellationRequested) return;
         if (OfflineResultNotice is { } notice) notice(message, succeeded);
         else MessageDialog.Show(DialogOwner, message, succeeded ? "离线排序完成" : "离线排序未完成",
             MessageBoxButton.OK, succeeded ? MessageBoxImage.Information : MessageBoxImage.Warning);

@@ -76,19 +76,16 @@ internal static class DeepSeekMaintenanceChecks
             var result = Run(Request(order, catalogue), catalogue, handler, session);
             Assert(result.Outcome == MaintenanceOutcome.Passed && session.Orders[1].SequenceEqual([Core, "base.mod_steam", "leaf.mod"]), result.Message);
         });
-        check("A partially repaired dependency chain is retested, then repaired by the next AI plan without local guessing", () =>
+        check("A half-fixed dependency chain remains atomic, never partly applies or silently invokes local sorting", () =>
         {
             string[] order = [Core, "leaf.mod", "middle.mod", "base.mod"];
             var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod", "middle.mod"), Mod("middle.mod", "base.mod"), Mod("base.mod")]);
-            using var handler = new Handler(Answer([Move("base.mod", 2)]), Answer([Move("middle.mod", 3)]));
-            var session = new Session(n => n <= 2 ? Failure() : new(true, []));
-            var result = Run(Request(order, catalogue), catalogue, handler, session);
-            Assert(result.Outcome == MaintenanceOutcome.Passed && handler.Calls == 2
-                && session.Applies == 2 && session.Orders.Count == 3
-                && session.Orders[1].SequenceEqual([Core, "base.mod", "leaf.mod", "middle.mod"])
-                && session.Orders[2].SequenceEqual([Core, "base.mod", "middle.mod", "leaf.mod"]), $"{result.Message}; outcome={result.Outcome}; calls={handler.Calls}; applies={session.Applies}; orders={session.Orders.Count}; seq={string.Join(";", session.Orders.Select(o => string.Join(",", o)))}");
+            using var handler = new Handler(Answer([Move("base.mod", 2)]));
+            var session = new Session(_ => Failure()); var result = Run(Request(order, catalogue), catalogue, handler, session);
+            Assert(result.Outcome == MaintenanceOutcome.Stopped && result.ReplyFailure == AiReplyFailure.InvalidPlan
+                && handler.Calls == 1 && session.Applies == 0 && session.Orders.Count == 1 && result.LastAttemptedOrder.SequenceEqual(order), result.Message);
         });
-        check("AI order differences are game-tested without local rewriting, then stop safely when the reply cannot improve", () =>
+        check("A live-provider regression cannot move a middle dependency ahead of its own repaired prerequisite", () =>
         {
             string[] order = [Core, "leaf.mod", "middle.mod", "base.mod"];
             var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod", "middle.mod"), Mod("middle.mod", "base.mod"), Mod("base.mod")]);
@@ -97,10 +94,10 @@ internal static class DeepSeekMaintenanceChecks
             using var handler = new Handler(Answer([Move("base.mod", 3), Move("middle.mod", 2)]));
             var session = new Session(_ => Failure());
             var result = Run(Request(order, catalogue), catalogue, handler, session);
-            Assert(result.Outcome == MaintenanceOutcome.Stopped && session.Applies == 2
-                && handler.Calls == 3 && session.Orders.Count == 3
-                && result.LastAttemptedOrder.SequenceEqual([Core, "middle.mod", "base.mod", "leaf.mod"])
-                && result.TrialExclusions.Count == 0, $"{result.Message}; outcome={result.Outcome}; reply={result.ReplyFailure}; calls={handler.Calls}; applies={session.Applies}; orders={session.Orders.Count}; last={string.Join(",", result.LastAttemptedOrder)}; exclusions={result.TrialExclusions.Count}");        });
+            Assert(result.Outcome == MaintenanceOutcome.Stopped && result.ReplyFailure == AiReplyFailure.InvalidPlan
+                && session.Applies == 0 && handler.Calls == 1 && session.Orders.Count == 1
+                && result.LastAttemptedOrder.SequenceEqual(order), result.Message);
+        });
         check("A complete longer-chain proposal executes exact sequential moves without locally guessing a repair", () =>
         {
             var chain = Enumerable.Range(1, 6).Select(i => "chain." + i).ToArray();
@@ -120,51 +117,6 @@ internal static class DeepSeekMaintenanceChecks
             Assert(result.Outcome == MaintenanceOutcome.Stopped && handler.Calls == 1 && session.Applies == 0
                 && result.Message.Contains("未提出可执行") && session.Orders.Count == 1, result.Message);
         });
-        check("DeepSeek gets a bounded evidence-based retry after an empty executable-action response", () =>
-        {
-            string[] order = [Core, "leaf.mod", "base.mod"];
-            var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod", "base.mod"), Mod("base.mod")]);
-            using var handler = new Handler(Answer([]), Answer([Move("base.mod", 2)]));
-            var session = new Session(n => n == 1 ? Failure() : new(true, []));
-            var result = Run(Request(order, catalogue), catalogue, handler, session);
-            Assert(result.Outcome == MaintenanceOutcome.Passed && handler.Calls == 2
-                && session.Applies == 1 && session.Orders.Count == 2
-                && session.Orders[1].SequenceEqual([Core, "base.mod", "leaf.mod"])
-                && !PayloadContains(handler.Payloads[0], "上一条回复成功返回")
-                && PayloadContains(handler.Payloads[1], "上一条回复成功返回")
-                && result.ReportedTokens == 60, result.Message);
-        });
-        check("DeepSeek empty-action recovery is capped at two requests for the same issue", () =>
-        {
-            string[] order = [Core, "leaf.mod", "base.mod"];
-            var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod", "base.mod"), Mod("base.mod")]);
-            using var handler = new Handler(Answer([]), Answer([]), Answer([]));
-            var session = new Session(_ => Failure());
-            var result = Run(Request(order, catalogue), catalogue, handler, session);
-            Assert(result.Outcome == MaintenanceOutcome.Stopped && handler.Calls == 3
-                && session.Applies == 0 && session.Orders.Count == 1
-                && result.ReportedTokens == 90, result.Message);
-        });
-        check("GPT empty actions do not trigger the DeepSeek-only recovery request", () =>
-        {
-            string[] order = [Core, "leaf.mod", "base.mod"];
-            var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod", "base.mod"), Mod("base.mod")]);
-            using var handler = new Handler(Answer([]), Answer([Move("base.mod", 2)]));
-            var session = new Session(_ => Failure());
-            var result = Run(Request(order, catalogue, "gpt-test"), catalogue, handler, session);
-            Assert(result.Outcome == MaintenanceOutcome.Stopped && handler.Calls == 1
-                && session.Applies == 0 && !PayloadContains(handler.Payload!, "上一条回复成功返回"), result.Message);
-        });
-        check("DeepSeek does not retry empty actions without safe diagnosable evidence", () =>
-        {
-            string[] order = [Core, "leaf.mod", "base.mod"];
-            var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod", "base.mod"), Mod("base.mod")]);
-            using var handler = new Handler(Answer([]), Answer([Move("base.mod", 2)]));
-            var session = new Session(_ => Failure() with { CanDiagnose = false });
-            var result = Run(Request(order, catalogue), catalogue, handler, session);
-            Assert(result.Outcome == MaintenanceOutcome.Stopped && handler.Calls == 1
-                && session.Applies == 0 && !PayloadContains(handler.Payload!, "上一条回复成功返回"), result.Message);
-        });
         check("A live-provider conflict with an extra reason field remains a single atomic schema rejection", () =>
         {
             string[] order = [Core, "leaf.mod", "base.mod"];
@@ -175,22 +127,9 @@ internal static class DeepSeekMaintenanceChecks
             var session = new Session(_ => Failure());
             var result = Run(Request(order, catalogue), catalogue, handler, session);
             Assert(result.Outcome == MaintenanceOutcome.Stopped && result.ReplyFailure == AiReplyFailure.InvalidStructure
-                && handler.Calls == 3 && session.Applies == 0 && session.Orders.Count == 1, result.Message);
+                && handler.Calls == 1 && session.Applies == 0 && session.Orders.Count == 1, result.Message);
         });
-        check("A malformed AI response is rejected atomically and a bounded corrected response can recover", () =>
-        {
-            string[] order = [Core, "leaf.mod", "base.mod"];
-            var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod", "base.mod"), Mod("base.mod")]);
-            var malformed = Answer([Move("base.mod", 2)]).Replace("\"conflicts\":[]",
-                "\"conflicts\":[{\"packageIds\":[\"leaf.mod\",\"base.mod\"],\"reason\":\"unsupported field\"}]");
-            using var handler = new Handler(malformed, Answer([Move("base.mod", 2)]));
-            var session = new Session(n => n == 1 ? Failure() : new(true, []));
-            var result = Run(Request(order, catalogue), catalogue, handler, session);
-            Assert(result.Outcome == MaintenanceOutcome.Passed && handler.Calls == 2
-                && session.Applies == 1 && session.Orders.Count == 2
-                && result.ReportedTokens == 60
-                && PayloadContains(handler.Payload, "上一方案未通过 RimWise 本地结构/排序校验"), $"{result.Message}; calls={handler.Calls}; applies={session.Applies}; tokens={result.ReportedTokens}; orders={session.Orders.Count}");
-        });        check("A live-provider nested startupDiagnosis is rejected without replaying its public analysis as actions", () =>
+        check("A live-provider nested startupDiagnosis is rejected without replaying its public analysis as actions", () =>
         {
             string[] order = [Core, "leaf.mod"];
             var catalogue = new ModCatalogue([Mod(Core), Mod("leaf.mod")]);
@@ -200,7 +139,7 @@ internal static class DeepSeekMaintenanceChecks
             var session = new Session(_ => Failure() with { StartupVerified = false, StartupFailure = Startup("WorldGenerationFailure") });
             var result = Run(Request(order, catalogue), catalogue, handler, session);
             Assert(result.Outcome == MaintenanceOutcome.Stopped && result.ReplyFailure == AiReplyFailure.InvalidStructure
-                && handler.Calls == 3 && session.Applies == 0 && session.Orders.Count == 1, result.Message);
+                && handler.Calls == 1 && session.Applies == 0 && session.Orders.Count == 1, result.Message);
         });
         check("A repeated DeepSeek candidate stops without a third test or unrelated exclusions", () =>
         {
@@ -248,7 +187,7 @@ internal static class DeepSeekMaintenanceChecks
                 var session = new Session(n => n == 1 ? Failure() : new(true, []));
                 var result = Run(Request(order, catalogue, "gpt-test"), catalogue, handler, session);
                 Assert(result.Outcome == (index is int ? MaintenanceOutcome.Passed : MaintenanceOutcome.Stopped)
-                    && session.Applies == (index is int ? 1 : 0) && handler.Calls == (index is int ? 1 : 3), result.Message);
+                    && session.Applies == (index is int ? 1 : 0) && handler.Calls == 1, result.Message);
                 Assert(!handler.Payload!.Contains("DeepSeek 专项证据摘要"));
               }
         });
@@ -339,14 +278,12 @@ internal static class DeepSeekMaintenanceChecks
             NewNetworkRequests = 0, NewBilledTokens = 0, OfflineEnvelopeUsageSynthetic = true,
             result.Outcome, result.ReplyFailure, session.Applies, Category = result.StartupFailure?.Diagnosis?.Category }));
     }
-    private sealed class Handler(params string[] answers) : HttpMessageHandler
+    private sealed class Handler(string answer) : HttpMessageHandler
     {
         internal int Calls; internal string? Payload;
-        internal readonly List<string> Payloads = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            Calls++; Assert(Calls <= 3); Payload = await request.Content!.ReadAsStringAsync(token); Payloads.Add(Payload);
-            var answer = answers[Math.Min(Calls - 1, answers.Length - 1)];
+            Calls++; Assert(Calls <= 3); Payload = await request.Content!.ReadAsStringAsync(token);
             return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new
             { choices = new[] { new { message = new { content = answer }, finish_reason = "stop" } },
                 usage = new { prompt_tokens = 10, completion_tokens = 20, total_tokens = 30 } }), Encoding.UTF8, "application/json") };
@@ -361,15 +298,6 @@ internal static class DeepSeekMaintenanceChecks
         { Orders.Add(order.ToArray()); Assert(Orders.Count < 5); return Task.FromResult(report(Orders.Count)); }
         public Task ApplyAsync(AiOrderPlan plan, CancellationToken token) { Assert(plan.CanApply); Applies++; return Task.CompletedTask; }
         public Task FinishAsync(bool accepted, CancellationToken token) => Task.CompletedTask;
-    }
-    private static bool PayloadContains(string? payload, string expected)
-    {
-        if (string.IsNullOrWhiteSpace(payload)) return false;
-        using var document = JsonDocument.Parse(payload);
-        return document.RootElement.GetProperty("messages").EnumerateArray().Any(message =>
-            message.TryGetProperty("content", out var content)
-            && content.ValueKind == JsonValueKind.String
-            && content.GetString()!.Contains(expected, StringComparison.Ordinal));
     }
     private static void Assert(bool value, string message = "DeepSeek end-to-end regression")
     { if (!value) throw new InvalidOperationException(message); }

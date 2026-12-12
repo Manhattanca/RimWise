@@ -124,8 +124,7 @@ internal sealed class ModThumbnailCache
 #if DEBUG
                 Interlocked.Increment(ref sourceDecodes);
 #endif
-                var preview = await previews.LoadAsync(mod, token, 64, 64, animate: false).ConfigureAwait(false);
-                var image = preview?.FirstFrame;
+                var image = await previews.LoadAsync(mod, token, 64, 64).ConfigureAwait(false);
                 var stable = await Task.Run(() => ModThumbnailDiskCache.Stamp(mod) == stamp, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (stable)

@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text.Json;
 using RimWise.Integration.Safety;
 
@@ -25,9 +25,6 @@ public sealed record AiTaskCheckpoint(AiTaskKind Kind, AiTaskPhase Phase, string
     public string[][] SeenOrders { get; init; } = [];
     public int Attempts { get; init; }
     public int Requests { get; init; }
-    /// <summary>One entry per bounded correction retry; values are fixed issue codes, never model text.</summary>
-    public string[] CorrectionIssueKeys { get; init; } = [];
-    public bool CorrectionPlanPendingVerification { get; init; }
     public int ReportedTokens { get; init; }
     public int ReservedTokens { get; init; }
     public bool UnknownUsage { get; init; }
@@ -57,6 +54,10 @@ public sealed record AiTaskCheckpoint(AiTaskKind Kind, AiTaskPhase Phase, string
     public int InsertionControlAttempts { get; init; }
     // A stopped task's explicit publication decision does not certify a passing game test.
     public string? StoppedOrderDecision { get; init; }
+    // Anchor and fingerprint for bounded, local position probes around diagnosed error sources.
+    // This lets recovery continue the same probes without paying for a duplicate AI analysis.
+    public string[]? SuspectedOrderProbeBase { get; init; }
+    public string? SuspectedOrderProbeFailure { get; init; }
 
     // Billing uncertainty alone does not mean a reply was lost. Older interrupted
     // records without this receipt remain non-replayable until explicitly reconciled.
@@ -83,6 +84,12 @@ public sealed record AiTaskCheckpoint(AiTaskKind Kind, AiTaskPhase Phase, string
         if (StoppedOrderDecision is not (null or "keep" or "restore")
             || StoppedOrderDecision is not null && (Kind != AiTaskKind.Maintenance || CandidatePendingApply))
             throw new InvalidDataException("Stopped order decision is invalid.");
+        if ((SuspectedOrderProbeBase is null) != (SuspectedOrderProbeFailure is null)
+            || SuspectedOrderProbeBase is { } probe && (probe.Length is < 1 or > 20000
+                || probe.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > AiModIdentifier.MaximumLength || id.Any(char.IsControl))
+                || probe.Distinct(StringComparer.OrdinalIgnoreCase).Count() != probe.Length)
+            || SuspectedOrderProbeFailure is { } probeFailure && !MaintenanceFailureSignature.Valid(probeFailure))
+            throw new InvalidDataException("疑似故障位置探测记录无效。");
         PendingConflict?.Validate();
         if (!MaintenanceErrorMemory.Valid(DiagnosedErrors) || DiagnosedErrors.LongLength > (long)Requests * 100)
             throw new InvalidDataException("已分析错误明细记录无效。");
@@ -119,9 +126,6 @@ public sealed record AiTaskCheckpoint(AiTaskKind Kind, AiTaskPhase Phase, string
             || !ContextHash.All(char.IsAsciiHexDigit) || StartedUtc == default
             || OriginalOrder is null || CurrentOrder is null || Actions is null || SeenOrders is null
             || Actions.Length > 500 || Attempts < 0 || Requests < 0 || ReportedTokens < 0
-            || CorrectionIssueKeys is null || CorrectionIssueKeys.Length > 5
-            || CorrectionIssueKeys.Any(k => k is not ("InvalidJson" or "InvalidStructure" or "InvalidPlan:Action" or "InvalidPlan:Target" or "InvalidPlan:Position" or "InvalidPlan:Dependency" or "InvalidPlan:Constraints" or "InvalidPlan:None" or "DeepSeekNoExecutableAction"))
-            || CorrectionIssueKeys.GroupBy(k => k, StringComparer.Ordinal).Any(group => group.Count() > 2)
             || ReservedTokens < 0 || Message is null || Message.Length > 2000
             || (Phase == AiTaskPhase.RequestPending && (!UnknownUsage || Requests == 0))
             || LastUsage is { Valid: false }) throw new InvalidDataException("任务检查点无效，已保留记录。");
@@ -496,9 +500,6 @@ public sealed class AiTaskRecoveryStore
                 || !old.OriginalOrder.SequenceEqual(next.OriginalOrder, StringComparer.Ordinal)
                 || !old.InitialMissingIds.SequenceEqual(next.InitialMissingIds, StringComparer.Ordinal)
                 || next.Attempts < old.Attempts || next.Requests < old.Requests || next.ReportedTokens < old.ReportedTokens
-                || next.CorrectionIssueKeys.Length < old.CorrectionIssueKeys.Length
-                || next.CorrectionIssueKeys.Length > old.CorrectionIssueKeys.Length + 1
-                || !old.CorrectionIssueKeys.SequenceEqual(next.CorrectionIssueKeys.Take(old.CorrectionIssueKeys.Length), StringComparer.Ordinal)
                 || old.Discarded && !next.Discarded || old.Limits != next.Limits || old.DeadlineUtc != next.DeadlineUtc
                 || (old.Phase is AiTaskPhase.Completed or AiTaskPhase.Cancelled) && next.Phase != old.Phase
                 || next.SeenOrders.Length < old.SeenOrders.Length
@@ -539,6 +540,7 @@ public sealed class AiTaskRecoveryStore
             UsagePeriods = value.UsagePeriods.ToArray(),
             PendingConflict = value.PendingConflict?.Copy(),
             TrialExclusions = value.TrialExclusions.Select(t => t.Copy()).ToArray(),
+            SuspectedOrderProbeBase = value.SuspectedOrderProbeBase?.ToArray(),
             DiagnosedFailures = value.DiagnosedFailures.ToArray(),
             DiagnosedErrors = value.DiagnosedErrors.ToArray(),
             Feedback = value.Feedback?.Copy(),

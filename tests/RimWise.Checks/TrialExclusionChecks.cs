@@ -1,4 +1,4 @@
-using RimWise.Core;
+﻿using RimWise.Core;
 using RimWise.Integration.AI;
 using RimWise.Integration.Game;
 using System.Net;
@@ -60,15 +60,6 @@ internal static class TrialExclusionChecks
             Assert(uncertain.ReadFailureUnattributed
                 && MetadataReadFailureTrials.RemovalReason(uncertain).Contains("无法确认是否与该模组有关"));
             Assert(ReadCandidates(c, Error("trial.c"), order: ["trial.b", "trial.c"]).Count == 0);
-        });
-        check("read-failing prerequisite cascades through all active required dependents", () =>
-        {
-            string[] chain = ["trial.a", "trial.b", "trial.c"];
-            var c = ReadCatalogue(Unreadable("trial.a"), Mod("trial.b", ["trial.a"]), Mod("trial.c", ["trial.b"]));
-            var trial = ReadCandidates(c, Error("trial.a"), chain).Single();
-            Assert(trial.SelectedId == "trial.a" && trial.RemovedIds.SequenceEqual(chain));
-            Assert(MetadataReadFailureTrials.SafeRemoval(c, chain, [], Version, "trial.a", trial.RemovedIds));
-            Assert(TrialExclusionPlanning.Plan(chain, [], c, [], Version, [], [trial]).CanApply);
         });
         check("read failure full original precedes single directed unpaid retest", () =>
         {
@@ -327,34 +318,6 @@ internal static class TrialExclusionChecks
                 && kept.Notices.Any(n => n.Contains("循环")));
         });
 
-        check("new uniquely attributed red error can cascade-remove an undeclared dependent after prior exclusion", () =>
-        {
-            static string Sig(string value) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(value)));
-            var previous = new TrialExclusion("trial.a", ["trial.a"], Original, ["GamePatchFailure"], 1)
-                { ErrorSignatures = [Sig("before")] };
-            var current = new[] { "trial.b", "trial.c" };
-            var report = new MaintenanceGameReport(false, ["XML error Class=\"Fixture.BrokenDefinition\" failed"])
-            {
-                CanDiagnose = true, ErrorSignatures = [Sig("before"), Sig("new-after-removal")],
-                DiagnosticFacts = [new("GameLogError", "")],
-                LogContext = new([], [new("Fixture.BrokenDefinition", "trial.b", "assembly-type")], false)
-            };
-            var candidates = TrialExclusionPlanning.CascadingCandidates(report, catalogue, current, [], Version, 2, previous);
-            Assert(candidates.Count == 1 && candidates[0] is { SelectedId: "trial.b", CascadingFailureRemoval: true, TriggeredByRemovedId: "trial.a" });
-            var replay = TrialExclusionPlanning.Replay(catalogue, Original, [], Version, [previous, candidates[0]]);
-            Assert(replay.SequenceEqual(["trial.c"]));
-            Assert(TrialExclusionPlanning.CascadingCandidates(report with { ErrorSignatures = [Sig("before")] },
-                catalogue, current, [], Version, 2, previous).Count == 0, "no new signature must not cascade");
-            var ambiguous = report with { LogContext = new([], [new("Fixture.BrokenDefinition", "trial.b", "assembly-type"),
-                new("Fixture.BrokenDefinition", "trial.c", "assembly-type")], false) };
-            Assert(TrialExclusionPlanning.CascadingCandidates(ambiguous, catalogue, current, [], Version, 2, previous).Count == 0,
-                "ambiguous owner must not cascade");
-            var forged = candidates[0] with { TriggeredByRemovedId = "trial.c" };
-            try { TrialExclusionPlanning.Replay(catalogue, Original, [], Version, [previous, forged]); }
-            catch (InvalidDataException) { return; }
-            throw new Exception("cascade provenance forgery accepted");
-        });
-
         check("error subject owner outranks unrelated interceptor package in the same exception stack", () =>
         {
             var report = new MaintenanceGameReport(false, ["XML error Class=\"Fixture.BrokenDefinition\" failed"])
@@ -387,25 +350,6 @@ internal static class TrialExclusionChecks
             var plan = AiOrderPlanner.RetainedTrialOrder(Original, ["trial.c"], catalogue, [], Version, [], [], trials);
             Assert(plan.CanApply && plan.After.SequenceEqual(["trial.b", "trial.a", "trial.c"]));
             Throws(() => AiOrderPlanner.RetainedTrialOrder(Original, ["trial.c"], catalogue, ["trial.a"], Version, [], [], trials));
-        });
-
-        check("invalid AI structure receives one bounded correction and only verified correction is remembered", () =>
-        {
-            var root = Root();
-            var game = new Session(catalogue, Original) { Report = order => order.SequenceEqual(Original) ? Error("trial.a") : new(true, []) };
-            var client = new Client
-            {
-                Reply = call => call == 1
-                    ? Rejected()
-                    : new(true, "corrected", new(1, "valid corrected order",
-                        [new("reorder", "trial.c", 1, false, null, null)], []), null)
-                        { Usage = new(120, 30, 150) }
-            };
-            var result = Run(game, client, root);
-            Assert(result.Outcome == MaintenanceOutcome.Passed && client.Calls == 2 && game.Tested.Count == 2
-                && game.Tested[1].SequenceEqual(["trial.c", "trial.a", "trial.b"])
-                && result.ReportedTokens == 270 && !result.HasUnknownUsage && game.Accepted,
-                $"{result.Outcome} calls={client.Calls} tests={game.Tested.Count} usage={result.ReportedTokens}; {result.Message}");
         });
 
         foreach (var failure in new[] { AiReplyFailure.InvalidJson, AiReplyFailure.InvalidStructure, AiReplyFailure.IncompleteResponse })
@@ -444,8 +388,7 @@ internal static class TrialExclusionChecks
                 var result = Run(game, client, root);
                 Assert(result.Outcome == MaintenanceOutcome.Stopped && client.Calls == 1 && game.Tested.Count == 1
                     && result.TrialExclusions.Count == 0 && result.OriginalRestored && result.HasUnknownUsage
-                    && result.Message.Contains("HTTP " + status) && !result.Message.Contains("private provider body"),
-                    $"first {status}: {result.Outcome} calls={client.Calls} tests={game.Tested.Count} unknown={result.HasUnknownUsage}; {result.Message}");
+                    && result.Message.Contains("HTTP " + status) && !result.Message.Contains("private provider body"));
                 game = new(catalogue, Original); client = new();
                 var resumed = Run(game, client, root, result.TaskId);
                 Assert(resumed.Outcome == MaintenanceOutcome.Stopped && client.Calls == 0 && game.Tested.Count == 0
@@ -616,6 +559,110 @@ internal static class TrialExclusionChecks
             Assert(TrialExclusionPlanning.Select(Error("trial.a") with { Errors = [] }, catalogue, Original, [], Version, 1) is null);
             Assert(TrialExclusionPlanning.Select(Error("trial.a") with { CanDiagnose = false }, catalogue, Original, [], Version, 1) is null);
         });
+        check("definition-load source evidence drives safe adjacent-position tests before temporary exclusion", () =>
+        {
+            string[] order = ["trial.b", "trial.a", "trial.c"];
+            var source = new MaintenanceGameReport(false, ["Could not find type named Fixture.BrokenDefinition"])
+            {
+                CanDiagnose = true,
+                DiagnosticFacts = [new("GameTypeLoadFailure", ""), new("GamePatchFailure", "trial.a")],
+                LogContext = new([new("startup", "ERROR Could not find type named Fixture.BrokenDefinition")],
+                    [new("Fixture.BrokenDefinition", "trial.a", "assembly-type")], false)
+                {
+                    Files = [new("active-patch", "trial.a", 2, "ThingDef", "Fixture.BrokenDefinition",
+                        "<li Class=\"Fixture.BrokenDefinition\" />")]
+                }
+            };
+            var candidates = SuspectedModFailureTrials.OrderCandidates(source, catalogue, order, order, [], Version,
+                [], [order]);
+            Assert(candidates.Count == 2
+                && candidates[0].SequenceEqual(["trial.a", "trial.b", "trial.c"])
+                && candidates[1].SequenceEqual(["trial.b", "trial.c", "trial.a"]),
+                $"both immediate sides of the locally identified source should be tested in order; got {candidates.Count}: "
+                    + string.Join(" | ", candidates.Select(candidate => string.Join(",", candidate))));
+            var patchAuthorOnly = source with
+            {
+                DiagnosticFacts = [new("GamePatchFailure", "trial.a")],
+                LogContext = null
+            };
+            Assert(SuspectedModFailureTrials.OrderCandidates(patchAuthorOnly, catalogue, order, order, [], Version,
+                [], [order]).Count == 0,
+                "a patch author without a correlated failed symbol must not trigger blind position probes");
+            var remaining = new Session(catalogue, order)
+            {
+                Report = ids => ids.SequenceEqual(["trial.a", "trial.b", "trial.c"])
+                    ? new(true, []) : source
+            };
+            var client = new Client();
+            var result = new LevelOneMaintenance(client, new(Root()), remaining, testOriginalFirst: true)
+                .RunAsync(Request() with { CurrentOrder = order }, catalogue, [], new(), null, default)
+                .GetAwaiter().GetResult();
+            Assert(result.Outcome == MaintenanceOutcome.Passed && client.Calls == 1 && remaining.Tested.Count == 2
+                && remaining.Tested[1].SequenceEqual(["trial.a", "trial.b", "trial.c"])
+                && result.TrialExclusions.Count == 0 && !result.OriginalRestored && remaining.Accepted,
+                $"source-location test was skipped or misapplied: {result.Outcome}: {result.Message}; tests={remaining.Tested.Count}");
+        });
+        check("red exception stack correlates to local code evidence when failure fact has no package id", () =>
+        {
+            const string method = "trial.a.Patch.Install";
+            var source = new MaintenanceGameReport(false,
+                ["ERROR Patch installation failed.\n   at " + method + "()"])
+            {
+                CanDiagnose = true,
+                DiagnosticFacts = [new("GameModContentFailure", "")],
+                LogContext = new([new("game-errors", "ERROR Patch installation failed.\n   at " + method + "()")], [], false)
+                {
+                    Code = [new("fixture-code-01", "trial.a", method, new string('a', 64), "locally decompiled method", false)]
+                }
+            };
+            var sources = SuspectedModFailureTrials.Sources(source, catalogue, Original, Version);
+            Assert(sources.SequenceEqual(["trial.a"]),
+                "the red stack's exact method should map through local code evidence to its active installation");
+            var moves = SuspectedModFailureTrials.OrderCandidates(source, catalogue, Original, Original, [], Version, [], [Original]);
+            Assert(moves.Count == 1, "a source identified by local code evidence should receive its available bounded safe neighbor probe");
+            var exclusions = SuspectedModFailureTrials.Candidates(source, catalogue, Original, [], Version, 1);
+            Assert(exclusions.Count == 1 && exclusions[0].SelectedId == "trial.a"
+                && exclusions[0].SuspectedFailureVerification
+                && exclusions[0].DiagnosticCodes.Contains("GameStackCodeAssociation", StringComparer.Ordinal),
+                "if position testing cannot clear the red error, the same locally tied source should be eligible for protected private exclusion");
+
+            var warningOnly = source with { Errors = [] };
+            Assert(SuspectedModFailureTrials.Sources(warningOnly, catalogue, Original, Version).Length == 0
+                && SuspectedModFailureTrials.OrderCandidates(warningOnly, catalogue, Original, Original, [], Version, [], [Original]).Count == 0
+                && SuspectedModFailureTrials.Candidates(warningOnly, catalogue, Original, [], Version, 1).Count == 0,
+                "yellow/white-only evidence must not initiate reorder or suspect-mod trials");
+            var unrelatedWrapper = source with { LogContext = source.LogContext with
+                { Code = [new("fixture-code-02", "trial.b", "trial.b.SharedLoader.Run", new string('b', 64), "unrelated wrapper", false)] } };
+            Assert(SuspectedModFailureTrials.Sources(unrelatedWrapper, catalogue, Original, Version).Length == 0,
+                "an unrelated caller/wrapper frame must not be selected when it has no exact local method match");
+        });
+        check("persistent definition-load error tests both safe neighboring positions before isolated source removal", () =>
+        {
+            string[] order = ["trial.b", "trial.a", "trial.c"];
+            var source = new MaintenanceGameReport(false, ["Could not find type named Fixture.BrokenDefinition"])
+            {
+                CanDiagnose = true,
+                DiagnosticFacts = [new("GameTypeLoadFailure", ""), new("GamePatchFailure", "trial.a")],
+                LogContext = new([new("startup", "ERROR Could not find type named Fixture.BrokenDefinition")],
+                    [new("Fixture.BrokenDefinition", "trial.a", "assembly-type")], false)
+                {
+                    Files = [new("active-patch", "trial.a", 2, "ThingDef", "Fixture.BrokenDefinition",
+                        "<li Class=\"Fixture.BrokenDefinition\" />")]
+                }
+            };
+            var game = new Session(catalogue, order) { Report = ids => ids.Contains("trial.a") ? source : new(true, []) };
+            var client = new Client();
+            var result = new LevelOneMaintenance(client, new(Root()), game, testOriginalFirst: true)
+                .RunAsync(Request() with { CurrentOrder = order }, catalogue, [], new(), null, default)
+                .GetAwaiter().GetResult();
+            Assert(result.Outcome == MaintenanceOutcome.Passed && client.Calls == 1 && game.Tested.Count == 4
+                && game.Tested[1].SequenceEqual(["trial.a", "trial.b", "trial.c"])
+                && game.Tested[2].SequenceEqual(["trial.b", "trial.c", "trial.a"])
+                && !game.Tested[3].Contains("trial.a")
+                && result.TrialExclusions.Single() is { SelectedId: "trial.a", SuspectedFailureVerification: true }
+                && result.OriginalRestored && !game.Accepted && !result.TrialRemovalsApproved,
+                $"source fallback order was incorrect: {result.Outcome}: {result.Message}; tests={string.Join(" | ", game.Tested.Select(o => string.Join(",", o)))}");
+        });
         check("model removal or arbitrary path cannot select an unrelated trial candidate", () =>
         {
             foreach (var action in new[] { new AiAction("remove", "trial.b", null, false, null, null),
@@ -629,19 +676,7 @@ internal static class TrialExclusionChecks
                     && game.Tested.Count == 1 && client.Calls == 1 && result.OriginalRestored);
             }
         });
-        check("AI order outranks local dependency hints but keeps explicit Required order", () =>
-        {
-            var c = new ModCatalogue([Mod("trial.a"), Mod("trial.b"), Mod("trial.c")]);
-            string[] order = ["trial.a", "trial.b", "trial.c"];
-            var advisoryConflict = AiOrderPlanner.Plan([new("reorder", "trial.c", 1, false, null, null)],
-                AiPermissionLevel.Level1OrderAndRequiredDependencies, order, c, [], Version,
-                [new("trial.a", "trial.c")]);
-            Assert(advisoryConflict.CanApply && advisoryConflict.After.SequenceEqual(["trial.c", "trial.a", "trial.b"]));
-            var requiredConflict = AiOrderPlanner.Plan([new("reorder", "trial.c", 1, false, null, null)],
-                AiPermissionLevel.Level1OrderAndRequiredDependencies, order, c, [], Version,
-                [new("trial.a", "trial.c") { Required = true }]);
-            Assert(!requiredConflict.CanApply && requiredConflict.Rejected.Any(r => r.Contains("用户指定的强制顺序")));
-        });        check("DeepSeek normalizes only the same unique active Workshop installation", () =>
+        check("DeepSeek normalizes only the same unique active Workshop installation", () =>
         {
             string[] start = ["trial.a", "trial.b_steam", "trial.c"];
             var workshop = Mod("trial.b") with { Source = ModSource.Workshop, WorkshopId = "123" };
@@ -651,7 +686,7 @@ internal static class TrialExclusionChecks
             var request = Request() with { Settings = settings, ApiKey = "synthetic-key", CurrentOrder = start };
             foreach (var (catalog, index, accepted, issue) in new[] {
                 (unique, 1, true, AiPlanIssue.None), (collision, 1, false, AiPlanIssue.Target), (unique, 0, false, AiPlanIssue.Position),
-                (new ModCatalogue([Mod("trial.a", ["trial.c"]), workshop, Mod("trial.c")]), 1, true, AiPlanIssue.Constraints) })
+                (new ModCatalogue([Mod("trial.a", ["trial.c"]), workshop, Mod("trial.c")]), 1, false, AiPlanIssue.Constraints) })
             {
                 var order = issue == AiPlanIssue.Constraints ? new[] { "trial.c", "trial.a", "trial.b_steam" } : start;
                 request = request with { CurrentOrder = order };
@@ -667,8 +702,7 @@ internal static class TrialExclusionChecks
                 if (accepted)
                 {
                     Assert(result.Outcome == MaintenanceOutcome.Passed && game.Accepted && game.Tested.Count == 2
-                        && game.Tested[1].SequenceEqual(issue == AiPlanIssue.Constraints
-                            ? ["trial.a", "trial.c", "trial.b_steam"] : ["trial.b_steam", "trial.a", "trial.c"]), result.Message);
+                        && game.Tested[1].SequenceEqual(["trial.b_steam", "trial.a", "trial.c"]), result.Message);
                     continue;
                 }
                 Assert(result.Outcome == MaintenanceOutcome.Stopped && result.OriginalRestored && !game.Accepted

@@ -39,7 +39,7 @@ public partial class App : Application
         var isSmokeTest = false;
         string? migrationNotice = null;
 #if DEBUG
-        isSmokeTest = e.Args.Length == 2 && e.Args[0] is "--smoke-test" or "--interaction-smoke" or "--marker-smoke" or "--ai-ui-smoke" or "--performance-smoke" or "--runtime-ui-smoke" or "--game-log-ui-smoke" or "--ai-sorting-smoke" or "--message-dialog-smoke" or "--diagnostic-export-smoke" or "--diagnostics-smoke" or "--steam-ui-smoke";
+        isSmokeTest = e.Args.Length == 2 && e.Args[0] is "--smoke-test" or "--interaction-smoke" or "--marker-smoke" or "--ai-ui-smoke" or "--dsh-ui-smoke" or "--performance-smoke" or "--runtime-ui-smoke" or "--game-log-ui-smoke" or "--ai-sorting-smoke" or "--message-dialog-smoke" or "--diagnostic-export-smoke" or "--diagnostics-smoke" or "--steam-ui-smoke";
 #endif
         // The first-frame check uses the normal window creation path with an isolated profile.
 #if DEBUG
@@ -169,6 +169,8 @@ public partial class App : Application
             MarkerSmokeCheck.Attach(window, e.Args[1]);
         if (e.Args.Length == 2 && e.Args[0] == "--ai-ui-smoke")
             AiUiSmokeCheck.Attach(window, e.Args[1]);
+        if (e.Args.Length == 2 && e.Args[0] == "--dsh-ui-smoke")
+            AiUiSmokeCheck.AttachDsh(window, e.Args[1]);
         if (e.Args.Length == 2 && e.Args[0] == "--main-panel-smoke")
             MainPanelWorkflowSmokeCheck.Attach(window, e.Args[1]);
         if (e.Args.Length == 2 && e.Args[0] == "--top-menu-splitter-smoke")

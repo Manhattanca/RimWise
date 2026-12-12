@@ -13,8 +13,16 @@
                 <Button x:Name="PasteConnectionButton" Content="粘贴连接信息并填入" Click="PasteConnection_Click" HorizontalAlignment="Left" Margin="0,0,0,6" />
                 <TextBlock Text="可直接粘贴中转站连接信息、JSON 或环境变量。识别后请核对地址；不会自动发送请求。" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,16" />
                 <TextBlock Text="服务" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
-                <ComboBox x:Name="ProviderBox" Margin="0,0,0,6" SelectionChanged="Provider_Changed" MaxDropDownHeight="310" />
+                <ComboBox x:Name="ProviderBox" Height="{StaticResource SearchInputHeight}" Margin="0,0,0,6" SelectionChanged="Provider_Changed" MaxDropDownHeight="310" />
                 <TextBlock x:Name="ServiceNote" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,12" />
+                <StackPanel x:Name="DshPanel" Visibility="Collapsed" Margin="0,0,0,12">
+                    <TextBlock Text="DeepSeek Harness 程序" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
+                    <DockPanel Margin="0,0,0,6">
+                        <Button x:Name="BrowseDshButton" Content="选择程序" Click="BrowseDsh_Click" DockPanel.Dock="Right" Margin="8,0,0,0" Height="{StaticResource SearchInputHeight}" Padding="12,0" />
+                        <TextBox x:Name="DshExecutableBox" Height="{StaticResource SearchInputHeight}" Padding="9,0" ToolTip="选择 DeepSeek Harness.exe；RimWise 通过其本机 ACP 子进程连接，不读取或保存 DSH 密钥。" />
+                    </DockPanel>
+                    <TextBlock Text="模型列表来自 DSH ACP。RimWise 不传入 MCP 服务，并在本机配置中关闭文件、终端、网络及其他工具；模型只返回排序建议，由 RimWise 校验。" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" />
+                </StackPanel>
                 <TextBlock x:Name="ServiceSuggestion" Visibility="Collapsed" TextWrapping="Wrap" FontSize="12"
                            Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,12">
                     还没有 API 服务？可尝试第三方 RelayRax，新用户注册赠送 1 美元额度。
@@ -22,29 +30,31 @@
                 </TextBlock>
                 <StackPanel x:Name="EndpointPanel">
                     <TextBlock Text="API 地址" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
-                    <TextBox x:Name="EndpointBox" TextChanged="Endpoint_Changed" Margin="0,0,0,6" ToolTip="只对域名根地址和以 /v1 结尾的基础地址补全请求路径；自定义接口请填写完整地址。" />
+                    <TextBox x:Name="EndpointBox" Height="{StaticResource SearchInputHeight}" Padding="9,0" TextChanged="Endpoint_Changed" Margin="0,0,0,6" ToolTip="只对域名根地址和以 /v1 结尾的基础地址补全请求路径；自定义接口请填写完整地址。" />
                     <CheckBox x:Name="CompleteBaseAddressBox" Content="补全标准 API 基础地址" Checked="AddressMode_Changed" Unchecked="AddressMode_Changed"
                               Margin="0,0,0,6" ToolTip="仅补全域名根地址或末段为 /v1 的地址。关闭后直接使用填写的路径。" />
                 </StackPanel>
                 <TextBlock x:Name="RequestAddressText" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,12" />
-                <TextBlock Text="API 密钥" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
-                <DockPanel Margin="0,0,0,6">
-                    <Button x:Name="ReplaceKeyButton" Content="更换密钥" Click="ReplaceKey_Click" DockPanel.Dock="Right" />
-                    <TextBlock x:Name="ApiKeyStatus" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
-                </DockPanel>
-                <PasswordBox x:Name="ApiKeyBox" PasswordChanged="Key_Changed" Margin="0,0,0,12" />
+                <StackPanel x:Name="ApiKeyPanel">
+                    <TextBlock Text="API 密钥" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
+                    <DockPanel Margin="0,0,0,6">
+                        <Button x:Name="ReplaceKeyButton" Content="更换密钥" Click="ReplaceKey_Click" DockPanel.Dock="Right" Height="{StaticResource SearchInputHeight}" Padding="12,0" />
+                        <TextBlock x:Name="ApiKeyStatus" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <PasswordBox x:Name="ApiKeyBox" Height="{StaticResource SearchInputHeight}" Padding="9,0" PasswordChanged="Key_Changed" Margin="0,0,0,12" />
+                </StackPanel>
                 <TextBlock Text="模型" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
                 <DockPanel Margin="0,0,0,6">
-                    <Button x:Name="FetchModelsButton" DockPanel.Dock="Right" Content="获取模型" Click="FetchModels_Click" />
-                    <Grid>
-                        <ComboBox x:Name="ModelListBox" SelectionChanged="Model_Changed" MaxDropDownHeight="260" ToolTip="选择服务返回的模型；获取列表不会调用模型生成。" />
-                        <TextBox x:Name="ModelBox" ToolTip="填写服务商提供的模型名称或推理接入点 ID" />
-                    </Grid>
+                    <Button x:Name="FetchModelsButton" DockPanel.Dock="Right" Content="获取模型" Click="FetchModels_Click" Height="{StaticResource SearchInputHeight}" Padding="12,0" />
+                    <StackPanel>
+                        <ComboBox x:Name="ModelListBox" Height="{StaticResource SearchInputHeight}" SelectionChanged="Model_Changed" MaxDropDownHeight="260" ToolTip="选择服务返回的模型；获取列表不会调用模型生成。" />
+                        <TextBox x:Name="ModelBox" Height="{StaticResource SearchInputHeight}" Padding="9,0" ToolTip="填写服务商提供的模型名称或推理接入点 ID" />
+                    </StackPanel>
                 </DockPanel>
                 <CheckBox x:Name="ManualModelBox" Content="手动填写模型" Checked="ManualModel_Changed" Unchecked="ManualModel_Changed" Margin="0,0,0,12" />
                 <Grid x:Name="ConnectionFeedbackRow" Margin="0,0,0,12">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                    <Button x:Name="TestConnectionButton" Content="测试 AI 连接" Click="Test_Click" VerticalAlignment="Top" ToolTip="只读检查模型列表，不产生模型生成用量。" />
+                    <Button x:Name="TestConnectionButton" Content="测试 AI 连接" Click="Test_Click" Height="{StaticResource SearchInputHeight}" Padding="12,0" VerticalAlignment="Top" ToolTip="检查接口与密钥。DSH 会额外发送一条短请求确认模型可用，并记录用量状态。" />
                     <TextBlock x:Name="StatusText" Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" AutomationProperties.LiveSetting="Polite" />
                 </Grid>
                 <Expander x:Name="AdvancedOptions" Header="高级配置" FocusVisualStyle="{x:Null}"
@@ -58,7 +68,7 @@
                 <CheckBox x:Name="StreamingBox" Content="实时显示 AI 回报" Margin="0,12,0,6"
                           ToolTip="服务需支持流式回复及用量回报；不支持时关闭，收到完整回复后显示。不会自动重试付费请求。" />
                 </Expander>
-                <TextBlock Text="连接测试只检查接口与密钥，不调用模型生成，也不上传模组清单。" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,8,0,0" />
+                <TextBlock x:Name="ConnectionPrivacyNote" Text="连接测试只检查接口与密钥，不调用模型生成，也不上传模组清单。" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,8,0,0" />
             </StackPanel>
         </ScrollViewer>
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">

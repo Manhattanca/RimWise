@@ -69,8 +69,7 @@ internal static class DiagnosticsSmokeCheck
                         && row.Message.Contains("关联模组甲", StringComparison.Ordinal)
                         && row.Message.Contains("关联模组乙", StringComparison.Ordinal)))
                 || boundaryRows.Select(row => row.TargetIdentifier).Distinct(StringComparer.OrdinalIgnoreCase).Count() != 3)
-                throw new InvalidOperationException("Multi-mod boundary diagnostics must split into individual mod rows and pairwise reasons.");
-            var sharedRows = sharedDialog.IssuesGrid.Items.Cast<OrderIssueDisplayRow>()
+                throw new InvalidOperationException("Multi-mod boundary diagnostics must split into individual mod rows and pairwise reasons.");            var sharedRows = sharedDialog.IssuesGrid.Items.Cast<OrderIssueDisplayRow>()
                 .Where(entry => ReferenceEquals(entry.Source, shared)).ToArray();
             if (sharedRows.Length != 2 || sharedRows.Any(entry => entry.ModName.Contains("、", StringComparison.Ordinal)))
                 throw new InvalidOperationException("A shared two-mod issue was merged instead of rendered as one row per mod.");
@@ -214,3 +213,9 @@ internal static class DiagnosticsSmokeCheck
     }
 }
 #endif
+
+
+
+
+
+

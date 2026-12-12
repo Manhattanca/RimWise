@@ -57,9 +57,10 @@ internal sealed class AiSortingSession(MainViewModel editor, string dataDirector
         var revision = editor.ContentRevision;
         var catalogue = editor.CurrentCatalogue!;
         var rules = editor.CustomRules.ToArray();
-        var request = CreateRequest(editor, settings, Secrets.Read(settings.SecretName)) with { ResponseProgress = progress };
-        using var ownedClient = client is null ? new AiClient() : null;
-        var connection = await AiSortingPreflight.CheckAsync(client ?? ownedClient!, settings, request.ApiKey, token);
+        var request = CreateRequest(editor, settings, AiClientFactory.RequiresApiKey(settings) ? Secrets.Read(settings.SecretName) : null) with { ResponseProgress = progress };
+        using var ownedClient = client is null ? AiClientFactory.Create(settings) : null;
+        var effectiveClient = client ?? ownedClient!;
+        var connection = await AiSortingPreflight.CheckAsync(effectiveClient, settings, request.ApiKey, token);
         if (!connection.Succeeded) throw new InvalidOperationException(connection.Message);
         using var requestSlot = Tasks.AcquireRequestSlot();
         using var task = Tasks.Create(new(AiTaskKind.Sorting, AiTaskPhase.Prepared, Context(request),
@@ -68,7 +69,7 @@ internal sealed class AiSortingSession(MainViewModel editor, string dataDirector
         // Publish the possibly-billed state BEFORE handing control to the transport.
         task.Save(task.Current with { Phase = AiTaskPhase.RequestPending, Requests = 1, UnknownUsage = true,
             ReservedTokens = estimate.Upper, Message = "请求已准备发送；若中断，须先核对用量。" });
-        var result = await AiUsageTracking.SendAsync(task, client ?? ownedClient!, request, token);
+        var result = await AiUsageTracking.SendAsync(task, effectiveClient, request, token);
         var validReply = result.Succeeded && result.Failure == AiReplyFailure.None && result.ServiceError is null;
         var recoveryPlan = result.Response is null ? null : AiOrderPlanner.Plan(result.Response.Actions, settings.PermissionLevel,
             request.CurrentOrder, catalogue, request.RetainedMods, GameVersion.Parse(request.GameVersion), rules);

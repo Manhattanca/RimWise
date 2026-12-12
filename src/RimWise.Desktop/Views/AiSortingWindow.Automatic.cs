@@ -7,7 +7,6 @@ using RimWise.Integration.AI;
 using RimWise.Integration.Configuration;
 using RimWise.Integration.Game;
 using RimWise.Integration.Diagnostics;
-using RimWise.Integration.Steam;
 
 namespace RimWise.Desktop.Views;
 
@@ -49,18 +48,10 @@ public partial class AiSortingWindow
         if (closed || IsWorking || ownerLifetime.IsCancellationRequested) return;
         RefreshConfiguration();
         if (resumeId is null && IsOfflineMode) { await StartOfflineAsync(); return; }
-        if (!EnsureSteamClientForAutomaticTest()) return;
         if (!await EnsureAiConfiguredAsync()) return;
         RefreshConfiguration();
         if (gamePaths is null || !AutomaticButton.IsEnabled) return;
-        MarkAutomaticSortingUsed();
-        if (resumeId is null && settings.PermissionLevel != AiPermissionLevel.Level1OrderAndRequiredDependencies)
-        {
-            settings = settings with { PermissionLevel = AiPermissionLevel.Level1OrderAndRequiredDependencies };
-            session.SettingsStore.Save(settings);
-        }
         var logStarted = DateTimeOffset.UtcNow;
-        DiagnosticEventLog.Current?.Record("automatic-sorting", resumeId is null ? "started" : "resumed", resumeId);
         using var cancellation=CancellationTokenSource.CreateLinkedTokenSource(ownerLifetime);
         requestCancellation=cancellation;
         automaticRunning=true;
@@ -79,6 +70,7 @@ public partial class AiSortingWindow
         RejectedList.ItemsSource=null;
         var receiving=true;
         var runPrepared=false;
+        SortingTaskCoordinator.Lease? sortingLease = null;
         var aiWatch=new System.Diagnostics.Stopwatch();
         var lastContent=TimeSpan.Zero;
         using var notice=new AiWaitNotice(WaitNoticeDelay,(_,_)=>
@@ -91,6 +83,20 @@ public partial class AiSortingWindow
         RefreshButtons();
         try
         {
+            sortingLease = await AcquireSortingTaskAsync(cancellation.Token);
+            if (sortingLease is null)
+            {
+                automaticResultShown = true;
+                StatusText.Text = "已保留当前排序任务，本次未启动。";
+                return;
+            }
+            MarkAutomaticSortingUsed();
+            if (resumeId is null && settings.PermissionLevel != AiPermissionLevel.Level1OrderAndRequiredDependencies)
+            {
+                settings = settings with { PermissionLevel = AiPermissionLevel.Level1OrderAndRequiredDependencies };
+                session.SettingsStore.Save(settings);
+            }
+            DiagnosticEventLog.Current?.Record("automatic-sorting", resumeId is null ? "started" : "resumed", resumeId);
             // Inspection briefly uses recovery leases. Finish our own reader before
             // acquiring a request lease, so background display work cannot block sorting.
             if (!usageRefreshTask.IsCompleted) StatusText.Text = "正在完成本地用量核对，可取消…";
@@ -284,34 +290,38 @@ public partial class AiSortingWindow
             }
             DiagnosticEventLog.Current?.Record("automatic-sorting", "visible-result", StatusText.Text + "\n" + SummaryText.Text + "\n" + StartupFailureText.Text);
             if (runPrepared) await FinishAutomaticLogsAsync(logStarted, resumeId);
-            receiving=false; requestCancellation=null; automaticRunning=false;
-            if(!closed) { RefreshButtons(); await RefreshUsageAsync(); }
+            receiving=false;
+            if(!closed) await RefreshUsageAsync();
+            sortingLease?.Dispose();
+            requestCancellation=null; automaticRunning=false;
+            if(!closed) RefreshButtons();
         }
     }
 
-    private bool EnsureSteamClientForAutomaticTest()
+    private async Task<SortingTaskCoordinator.Lease?> AcquireSortingTaskAsync(CancellationToken token)
     {
-        if (gamePaths is null) return true;
-        try
+        while (true)
         {
-            var paths = gamePaths();
-            if (!SteamWorkshopClient.IsSteamGameInstallation(paths.GameDirectory)) return true;
-            var presence = SteamWorkshopClient.GetClientPresence();
-            if (presence == SteamClientPresence.Running) return true;
+            token.ThrowIfCancellationRequested();
+            if (SortingTaskCoordinator.TryStart(this, () => requestCancellation?.Cancel(), out var lease, out var active))
+                return lease;
+            if (active is null) continue;
 
-            var message = presence == SteamClientPresence.NotRunning
-                ? "当前环世界安装来自 Steam，但 Steam 尚未启动。请先启动 Steam，再重新开始自动排序。本次未调用 AI，也未开始游戏测试。"
-                : "无法确认 Steam 客户端是否已启动。为避免自动排序测试失败，本次未调用 AI；请确认 Steam 正常运行后重试。";
-            StatusText.Text = message;
-            MessageDialog.Show(DialogOwner, message, "请先启动 Steam", MessageBoxButton.OK, MessageBoxImage.Information);
-            return false;
-        }
-        catch (Exception ex) when (IsExpectedError(ex))
-        {
-            var message = "无法确认当前游戏安装类型或 Steam 状态，自动排序尚未开始：" + ex.Message;
-            StatusText.Text = message;
-            MessageDialog.Show(DialogOwner, message, "无法确认 Steam 状态", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
+            var decision = MessageDialog.Show(DialogOwner,
+                "检测到已有排序任务正在进行中。是否取消当前任务并开始本次排序？\n\n"
+                + "选择“否”将保留当前任务，并取消本次操作。取消后会先完成游戏测试清理与排序恢复，再开始本次排序。",
+                "已有排序任务", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (decision != MessageBoxResult.Yes)
+            {
+                StatusText.Text = "已保留当前排序任务，本次未启动。";
+                return null;
+            }
+
+            DiagnosticEventLog.Current?.Record("sorting-task", "takeover-requested", "cancel current task and wait for cleanup");
+            StatusText.Text = "正在取消当前排序并等待清理完成…";
+            active.Cancel();
+            await active.Completion.WaitAsync(token);
+            DiagnosticEventLog.Current?.Record("sorting-task", "takeover-ready", "previous task cleanup completed");
         }
     }
 
@@ -388,18 +398,18 @@ public partial class AiSortingWindow
         }
         if (!AutomaticSortingSession.HasOrderChanges(plan.Before, plan.After))
         {
-            // No order decision was made by the player. Keep the terminal warning visible.
+            var unchangedResolved = automatic.ResolveLastOrder(result, keep: false);
             AppendAutomaticReport("\nAI 未提出有效排序调整；当前顺序与原排序相同，原排序保持不变。\n");
-            DiagnosticEventLog.Current?.Record("automatic-sorting", "unchanged-order-terminal", "show-stop-reason");
-            return result;
+            DiagnosticEventLog.Current?.Record("automatic-sorting", "last-order-decision", "keep=False; unchanged=true");
+            return unchangedResolved;
         }
-        var preview = new OrderPreviewWindow(new(new(plan.Before), new(plan.After)), "保留最后一次自动排序？",
+        var preview = new OrderPreviewWindow(new(new(plan.Before), new(plan.After)), "自动排序已结束",
             result.Maintenance.Message + "\n\n最后顺序尚未验证通过，仍可能出现红字。下方列出位置变化、新增前置和临时移出项。"
             + (needsRemovalConfirmation
                 ? "\n此预览保留试排除模组。选择保存后，会单独询问是否移出这些模组；不同意移出也会保存排序调整。"
                 : "\n保留将保存该顺序（不删除模组文件）；恢复原排序则放弃本次调整。"),
-            "保留并保存最后顺序", "恢复原排序",
-            catalogue: editor.CurrentCatalogue, version: editor.CatalogueVersion) { Owner = DialogOwner };
+            "保存新排序", "恢复原排序",
+            catalogue: editor.CurrentCatalogue, version: editor.CatalogueVersion, confirmOnRight: true) { Owner = DialogOwner };
         DiagnosticEventLog.Current?.Record("automatic-sorting", "last-order-dialog", result.Maintenance.Outcome.ToString());
         var keep = preview.ShowDialog() == true;
         var approveRemovals = false;
@@ -436,18 +446,10 @@ public partial class AiSortingWindow
         string Name(string id) => ModDisplayName.Resolve(editor.CurrentCatalogue, editor.CatalogueVersion, id);
         RejectedList.ItemsSource=result.Subscriptions.Select(d=>$"已记录缺失模组／前置订阅：{Name(d.PackageId)}")
             .Concat(result.Maintenance.ConflictApprovals.Select(a=>"已记录移出排序："+string.Join("、",a.RemovedIds.Select(Name))+"（安装文件保留）"))
-            .Concat(result.Maintenance.TrialExclusions.SelectMany(t =>
-            {
-                var cause = Name(t.SelectedId);
-                var heading = $"第 {t.Attempt} 轮" + (t.ReadFailureRemoval ? "读取异常定向排除：" : "临时试排除：");
-                var entries = new List<string> { heading + cause
-                    + (t.ReadFailureRemoval ? "。" + MetadataReadFailureTrials.RemovalReason(t)
-                        + (result.CandidateApplied || result.LastOrderKept ? "" : "；仅为排除测试记录，尚未保存剔除。") : "") };
-                if (t.ReadFailureRemoval)
-                    entries.AddRange(t.RemovedIds.Where(id => !id.Equals(t.SelectedId, StringComparison.OrdinalIgnoreCase))
-                        .Select(id => heading + Name(id) + $"：因其声明以前置 {cause}，随该前置一并剔除；安装文件保留。"));
-                return entries;
-            }))
+            .Concat(result.Maintenance.TrialExclusions.Select(t=>$"第 {t.Attempt} 轮" + (t.ReadFailureRemoval ? "读取异常定向排除：" : "临时试排除：")
+                + string.Join("、",t.RemovedIds.Select(Name))
+                + (t.ReadFailureRemoval ? "。" + MetadataReadFailureTrials.RemovalReason(t)
+                    + (result.CandidateApplied || result.LastOrderKept ? "" : "；仅为排除测试记录，尚未保存剔除。") : "")))
             .Concat(installationNotices).ToArray();
         SummaryText.Text=result.CandidateApplied && result.Maintenance.ExistingErrorsOnly ? "新增 Mod 已定位并保存；完整对照测试仅重现已有错误。原有红字仍然存在，并非全部无红。"
             : result.CandidateApplied && result.Maintenance.HasVulkanConfigurationWarning ? "已排序完成并保存。除已忽略的 Vulkan 配置读取错误外，本轮地图生成与短时运行测试未发现其他错误；未覆盖游戏内全部内容。"
@@ -455,6 +457,15 @@ public partial class AiSortingWindow
             : "任务记录已保存，可在恢复任务中查看。";
         if (result.LastOrderDecisionRecorded) SummaryText.Text = result.LastOrderKept
             ? "已保留最后测试顺序；该组合尚未验证通过，可在主界面撤销。" : "已恢复原排序，未保留本次调整。";
+        if (IsNormalEndWithRemainingErrors(result))
+        {
+            var state = result.LastOrderDecisionRecorded
+                ? result.LastOrderKept ? "已保留你选择的最后测试顺序；该组合尚未验证通过。" : "已恢复原排序，未保留本次调整。"
+                : "本次测试结束后按现有流程处理排序结果。";
+            SummaryText.Text = $"自动排序已结束。本轮剩余红字：{result.Maintenance.RemainingRedErrorCount} 条。\n{state}"
+                + (result.Maintenance.Analysis is { Length: > 0 } && result.Maintenance.Message.StartsWith("AI 未提出可执行的新排序动作", StringComparison.Ordinal)
+                    ? "\nAI 已完成分析，但未能进一步定位剩余红字原因或提出可执行调整。" : "");
+        }
         if (keptTrialMods) SummaryText.Text = result.Maintenance.Outcome == MaintenanceOutcome.Passed
             ? "已保留普通试排除模组和排序调整。通过验证的是移除候选后的组合，放回普通试排除项后仍可能出现原有报错。"
             : "已保留普通试排除模组和排序调整；该组合尚未验证通过，仍可能出现原有报错。";
@@ -499,7 +510,7 @@ public partial class AiSortingWindow
                 return new[] { new TrialRemovalRow(ResolveConflictRow(t.SelectedId), treatment, reason) }
                     .Concat(t.RemovedIds.Where(id => !id.Equals(t.SelectedId, StringComparison.OrdinalIgnoreCase))
                         .Select(id => new TrialRemovalRow(ResolveConflictRow(id), "连带依赖项 · 移除",
-                    $"该项因声明以前置 {ModDisplayName.Resolve(editor.CurrentCatalogue, editor.CatalogueVersion, t.SelectedId)}，随该前置的读取异常试验一并移出；不代表已确认报错原因。安装文件保留。")));
+                            "该项随关联的读取异常试验一并移出；不代表已确认报错原因。安装文件保留。")));
             }).GroupBy(r => r.Mod.PackageId, StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.First()).OrderBy(r => r.Mod.Index == 0 ? int.MaxValue : r.Mod.Index).ToArray();
             DiagnosticEventLog.Current?.Record("automatic-sorting", "read-failure-result", "post-save result window");
@@ -540,6 +551,19 @@ public partial class AiSortingWindow
     {
         var maintenance = result.Maintenance;
         if (maintenance.Outcome == MaintenanceOutcome.Cancelled) return null;
+        if (IsNormalEndWithRemainingErrors(result))
+        {
+            var noticeText = $"本轮剩余红字：{maintenance.RemainingRedErrorCount} 条。\n\n{maintenance.Message}";
+            if (maintenance.Analysis is { Length: > 0 } && maintenance.Message.StartsWith("AI 未提出可执行的新排序动作", StringComparison.Ordinal))
+                noticeText += "\n\nAI 已完成分析，但未能进一步定位剩余红字原因或提出可执行调整。";
+            if (result.LastOrderDecisionRecorded)
+                noticeText += result.LastOrderKept
+                    ? "\n\n已保留你选择的最后测试顺序；该组合尚未验证通过。"
+                    : "\n\n已恢复原排序，未保留本次调整。";
+            if (maintenance.LogPaths.Count > 0)
+                noticeText += "\n\n本轮日志：\n" + string.Join("\n", maintenance.LogPaths.Select(StoredEvidence.Resolve).Distinct());
+            return ("自动排序已结束", noticeText + "\n\n可在设置中导出完整排障日志。", MessageBoxImage.Information);
+        }
         if (maintenance.Outcome == MaintenanceOutcome.Passed && result.CandidateApplied)
         {
             if (decisionShown && maintenance.TrialDecisionRecorded) return null;
@@ -559,6 +583,11 @@ public partial class AiSortingWindow
         return (maintenance.ReplyFailure != AiReplyFailure.None ? "AI 错误，自动排序已停止"
             : maintenance.Outcome == MaintenanceOutcome.Failed ? "自动排序失败" : "自动排序未完成", text, MessageBoxImage.Warning);
     }
+
+    internal static bool IsNormalEndWithRemainingErrors(AutomaticMaintenanceResult result) =>
+        result.Maintenance.HasGameTestReport
+        && result.Maintenance.Outcome is MaintenanceOutcome.Stopped or MaintenanceOutcome.Failed
+        && result.Maintenance.ReplyFailure == AiReplyFailure.None;
 
     internal void ShowStartupFailure(StartupFailureDetails? failure, AiReplyFailure replyFailure = AiReplyFailure.None)
     {
@@ -601,7 +630,7 @@ public partial class AiSortingWindow
             rows.Add(new(ResolveConflictRow(trial.SelectedId), treatment, reason));
             rows.AddRange(trial.RemovedIds.Where(id => !id.Equals(trial.SelectedId, StringComparison.OrdinalIgnoreCase))
                 .Select(id => new TrialRemovalRow(ResolveConflictRow(id), "连带依赖项 · 移除",
-                    $"该项因声明以前置 {ModDisplayName.Resolve(editor.CurrentCatalogue, editor.CatalogueVersion, trial.SelectedId)}，随该前置的读取异常试验一并移出；不代表已确认报错原因。安装文件保留。")));
+                    "该项随关联的读取异常试验一并移出；不代表已确认报错原因。安装文件保留。")));
         }
         rows = rows.GroupBy(r => r.Mod.PackageId, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.FirstOrDefault(r => r.Details is not null) ?? g.First())

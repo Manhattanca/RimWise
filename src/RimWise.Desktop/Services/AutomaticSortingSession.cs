@@ -25,9 +25,10 @@ internal sealed class AutomaticSortingSession(MainViewModel editor, string direc
     internal async Task<(AiConnectionResult Result, int BudgetCharge, string Scope)> CheckModelAsync(
         AiSettings settings, MaintenanceLimits limits, CancellationToken token)
     {
-        using var ownedClient = client is null ? new AiClient() : null;
-        var key = sorting.Secrets.Read(settings.SecretName);
-        var (result, charge) = await AiSortingPreflight.CheckModelAsync(client ?? ownedClient!, settings, key, sorting.Tasks,
+        using var ownedClient = client is null ? AiClientFactory.Create(settings) : null;
+        var effectiveClient = client ?? ownedClient!;
+        var key = AiClientFactory.RequiresApiKey(settings) ? sorting.Secrets.Read(settings.SecretName) : null;
+        var (result, charge) = await AiSortingPreflight.CheckModelAsync(effectiveClient, settings, key, sorting.Tasks,
             limits, token).ConfigureAwait(false);
         return (result, charge, result.Succeeded ? ModelScope(settings, key) : "");
     }
@@ -35,7 +36,7 @@ internal sealed class AutomaticSortingSession(MainViewModel editor, string direc
     private static string ModelScope(AiSettings settings, string? key)
     {
         var resolved = settings.Normalize();
-        return AiUsageRequest.Hash($"{resolved.Endpoint}\n{resolved.StreamResponses}\n{resolved.Model}\n{key}");
+        return AiUsageRequest.Hash($"{resolved.Provider}\n{resolved.Endpoint}\n{resolved.DshExecutablePath}\n{resolved.DshModelValue}\n{resolved.StreamResponses}\n{resolved.Model}\n{key}");
     }
 
     internal async Task<AutomaticMaintenanceResult> RunAsync(Func<GamePaths> getPaths, AiSettings settings,
@@ -54,7 +55,7 @@ internal sealed class AutomaticSortingSession(MainViewModel editor, string direc
         var revision=editor.ContentRevision;
         var catalogue=editor.CurrentCatalogue!;
         var rules=InsertionScope.Rules(editor.CustomRules, limits.InsertionBaselineJson).ToArray();
-        var request=AiSortingSession.CreateRequest(editor,settings,sorting.Secrets.Read(settings.SecretName))
+        var request=AiSortingSession.CreateRequest(editor,settings,AiClientFactory.RequiresApiKey(settings) ? sorting.Secrets.Read(settings.SecretName) : null)
             with { ResponseProgress=responseProgress, OutputTokenLimit=limits.RequestOutputLimit };
         if (checkedModelScope is not null && checkedModelScope != ModelScope(request.Settings, request.ApiKey))
             throw new InvalidOperationException("AI 设置或密钥在校验后发生变化，已停止。请重新开始排序。");
@@ -71,7 +72,8 @@ internal sealed class AutomaticSortingSession(MainViewModel editor, string direc
         var options=new OrdinaryGameTestOptions(paths.GameDirectory,CurrentOrderLocation.Resolve(paths),
             Path.Combine(directory,"Data","GameTests"),version) { UseFixedHelper=true };
         var saveOrder = prepareSave?.Invoke();
-        using var ownedClient=client is null ? new AiClient() : null;
+        using var ownedClient=client is null ? AiClientFactory.Create(settings) : null;
+        var effectiveClient = client ?? ownedClient!;
         DatabaseSnapshot? database = null;
         var result=await Task.Run(async () =>
         {
@@ -130,7 +132,7 @@ internal sealed class AutomaticSortingSession(MainViewModel editor, string direc
                         { DatabaseSnapshotId = database?.Id ?? "" };
                 }
             }
-            return await AutomaticGameMaintenance.RunAsync(client??ownedClient!,new(directory),options,paths,request,
+            return await AutomaticGameMaintenance.RunAsync(effectiveClient,new(directory),options,paths,request,
                 catalogue,rules,limits,progress,gameProgress,token,resumeId,chooseConflict,database,
                 connectionAlreadyChecked: checkedModelScope is not null || resumeId is not null,
                 copyFallbackPackages: copyFallbackPackages);

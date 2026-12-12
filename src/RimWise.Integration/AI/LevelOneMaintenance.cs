@@ -61,6 +61,8 @@ public sealed record MaintenanceResult(MaintenanceOutcome Outcome, string Messag
     public string? Analysis { get; init; }
     public bool HasWarnings { get; init; }
     public bool HasVulkanConfigurationWarning { get; init; }
+    public int RemainingRedErrorCount { get; init; }
+    public bool HasGameTestReport { get; init; }
     public IReadOnlyList<string> LogPaths { get; init; } = [];
     // A locally associated failed copy can be retried only by the trusted outer installation coordinator.
     public string? CopyFallbackPackageId { get; init; }
@@ -73,6 +75,8 @@ public static class AutomaticMaintenanceAvailability
     public static bool Available => false;
 }
 
+// Errors contains captured severe/red game errors only. Yellow warnings and white informational
+// lines stay in RuntimeContext/LogContext and may explain a red error, but never initiate a retest.
 internal sealed record MaintenanceGameReport(bool StartupVerified, IReadOnlyList<string> Errors)
 {
     public string[] ErrorSignatures { get; init; } = [];
@@ -188,6 +192,8 @@ public sealed class LevelOneMaintenance
         bool cyclePlanBlocked = false;
         StartupFailureDetails? startupFailure = null;
         var replyFailure = AiReplyFailure.None;
+        var latestRedErrorCount = 0;
+        var hasLatestGameReport = false;
         string? copyFallbackPackageId = null;
         string? analysis = null;
         bool hasWarnings = false;
@@ -241,10 +247,8 @@ public sealed class LevelOneMaintenance
                 var savedPass = saved.Feedback is { Passed: true };
                 if (AttemptLimitReached(saved.Attempts) && saved.Feedback is null)
                     return Result(MaintenanceOutcome.Stopped, AttemptLimitStopReason("原任务次数已用尽；候选排序仍保留，恢复不会重置次数限制。"));
-                if (saved.UnknownUsage && !savedPass)
-                    return Result(MaintenanceOutcome.Stopped, "原任务有请求用量未知；请先核对服务用量或新建任务，恢复不会将未知用量当作零。" + (saved.Feedback?.ServiceError is { } serviceError ? "\n" + serviceError.DisplayText : ""));
-                if (limits.TokenLimitReached(spent) && !savedPass)
-                    return Result(MaintenanceOutcome.Stopped, "原任务服务已回报的实际 token 用量达到预算；候选排序仍保留，恢复不会重置预算。");
+                if (limits.TokenLimitReached((long)spent + unknownReserve) && !savedPass)
+                    return Result(MaintenanceOutcome.Stopped, "原任务 token 预算已用尽；候选排序仍保留，恢复不会重置预算。");
                 seen = saved.SeenOrders.Select(order => order.ToArray()).ToList();
                 initialAttempt = saved.Attempts + 1;
             }
@@ -372,6 +376,8 @@ public sealed class LevelOneMaintenance
                     Save(AiTaskPhase.TestSaved, feedback: MaintenanceFeedback.Capture(attempt, current, report, FeedbackContext()));
                 }
                 deadline.Token.ThrowIfCancellationRequested();
+                latestRedErrorCount = report.Errors.Count;
+                hasLatestGameReport = true;
                 startupFailure = report.StartupFailure?.CopyValidated();
                 hasWarnings = report.RuntimeContext is not null;
                 hasVulkanConfigurationWarning = report.RuntimeContext?.HasVulkanConfigurationWarning == true;
@@ -396,10 +402,6 @@ public sealed class LevelOneMaintenance
                     && limits.InsertionBaselineJson is not null
                     && InsertionEvidence.Matches(recoveryTask.Current.InsertionControl, report.InsertionEvidence)))
                 {
-                    if (recoveryTask.Current.CorrectionPlanPendingVerification
-                        && recoveryTask.Current.CorrectionIssueKeys.Length > 0
-                        && AiVerifiedCorrectionMemory.Record(estimator.ApplicationDirectory, request.Settings))
-                        recoveryTask.Save(recoveryTask.Current with { CorrectionPlanPendingVerification = false });
                     existingErrorsOnly = report.ExistingErrorsOnly;
                     outcome = MaintenanceOutcome.Passed;
                     message = existingErrorsOnly ? "新增 Mod 定位成功：完整测试仅重现原排序已有错误，未观察到新增红字；原有红字仍需处理。"
@@ -477,17 +479,19 @@ public sealed class LevelOneMaintenance
                     }
                 }
                 var failureFingerprint = MaintenanceFailureSignature.Create(report);
-                if (testOriginalFirst && recoveryTask.Current.Feedback is not { ReplyReceived: true }
-                    && trials.LastOrDefault() is { } previousTrial
-                    && GameVersion.Parse(request.GameVersion) is { } cascadeVersion)
+                if (testOriginalFirst && failureFingerprint is not null
+                    && recoveryTask.Current.SuspectedOrderProbeFailure == failureFingerprint
+                    && recoveryTask.Current.SuspectedOrderProbeBase is { } diagnosedProbeBase
+                    && diagnosedProbeBase.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(current))
                 {
-                    var cascadeCandidates = TrialExclusionPlanning.CascadingCandidates(report, catalogue, current,
-                        request.RetainedMods, cascadeVersion, attempts, previousTrial);
-                    if (cascadeCandidates.Count > 0 && await TryTrialAsync(report, candidateOverride: cascadeCandidates))
-                    {
-                        Report("移除前一故障项后检测到新的红字，并且可唯一归属到另一启用模组；已将该模组加入本轮试排除复测，不要求它声明前置关系，也不会删除本地文件。");
-                        continue;
-                    }
+                    // The paid diagnosis already identified the source and authorized only a
+                    // bounded local position matrix. If that exact error persists, continue the
+                    // remaining safe positions and then the reversible source trial without
+                    // asking the model to analyze identical evidence again.
+                    if (await TrySuspectedOrderAsync(report)) continue;
+                    if (await TryTrialAsync(report, suspectedFailure: true)) continue;
+                    Stop("已定位错误来源；相同错误在所有符合前置及排序规则的位置测试后仍存在，且没有可安全继续的临时停用测试。原排序及日志已保留，剩余错误未判为解决。");
+                    break;
                 }
                 if (testOriginalFirst && recoveryTask.Current.Feedback is not { ReplyReceived: true }
                     && trials.LastOrDefault() is { SuspectedFailureVerification: true } previousVerification
@@ -501,6 +505,7 @@ public sealed class LevelOneMaintenance
                             previousVerification.ErrorSignatures.Contains(s, StringComparer.Ordinal));
                     if (improved)
                     {
+                        if (await TrySuspectedOrderAsync(report)) continue;
                         if (await TryTrialAsync(report, suspectedFailure: true)) continue;
                         // A reduced error set is new evidence. If local safeguards leave no
                         // attributable suspect to test, ask the AI to analyze the remaining
@@ -512,6 +517,18 @@ public sealed class LevelOneMaintenance
                         Stop("疑似故障验证后相同错误仍然存在，未证明该模组是根因；已停止重复请求及无依据的连续停用，原排序将恢复。");
                         break;
                     }
+                }
+                if (testOriginalFirst && recoveryTask.Current.Feedback is { ReplyReceived: false }
+                    && failureFingerprint is not null
+                    && recoveryTask.Current.DiagnosedFailures.Contains(failureFingerprint, StringComparer.Ordinal))
+                {
+                    // The already-paid diagnosis still matches. Continue the persisted local
+                    // source-position matrix first, then perform one protected temporary
+                    // exclusion experiment; do not spend another request on unchanged evidence.
+                    if (await TrySuspectedOrderAsync(report)) continue;
+                    if (await TryTrialAsync(report, suspectedFailure: true)) continue;
+                    Stop("同一已定位错误的合规位置切换测试已完成；当前没有可安全继续的关联模组测试。原排序及日志已保留，剩余错误未判为解决。");
+                    break;
                 }
                 if (!testOriginalFirst && recoveryTask.Current.Feedback is not { ReplyReceived: true }
                     && MaintenanceErrorMemory.Covered(report, recoveryTask.Current.DiagnosedErrors))
@@ -559,7 +576,6 @@ public sealed class LevelOneMaintenance
                 }
                 request = request with
                 {
-                    HasVerifiedCorrectionLesson = AiVerifiedCorrectionMemory.HasLesson(estimator.ApplicationDirectory, request.Settings),
                     CurrentOrder = current,
                     StartupContext = startupFailure?.Context,
                     RuntimeContext = report.RuntimeContext,
@@ -585,95 +601,27 @@ public sealed class LevelOneMaintenance
                 request = request with { OutputTokenLimit = outputLimit };
                 if (providerOutputLimit)
                     Report("未设置软件单次输出上限；由模型服务商决定可用输出长度，token 用量仍按服务回报记录。");
+                var estimate = estimator.Estimate(request, outputLimit);
+                if (limits.WouldExceedTokenLimit((long)spent + unknownReserve + estimate.Upper))
+                { Stop("预计下一次请求可能超过 token 预算，已停止。预算为估算控制，实际计数以服务返回为准。"); break; }
+                Report(estimate.Description);
+                using var requestSlot = tasks.AcquireRequestSlot(recoveryTask.Id);
+                requests++;
+                requestInFlight = true;
+                pendingReserve = estimate.Upper;
+                Save(AiTaskPhase.RequestPending);
+                progress?.Report(new(attempts, startupFailure is null ? "本轮检测到报错，正在等待 AI 分析并调整排序…"
+                    : "本轮测试未通过，正在等待 AI 分析失败阶段和当轮日志线索…",spent) { AwaitingAi=true });
                 AiOrderPlan? plan = null;
-                AiClientResult reply = null!;
-                AiTokenUsage? usage = null;
-                AiTokenEstimate estimate = null!;
-                var requestCompleted = false;
-                while (true)
-                {
-                    estimate = estimator.Estimate(request, outputLimit);
-                    // Estimates are informational only. Budget accounting uses provider-reported usage.
-                    if (limits.TokenLimitReached(spent))
-                    { Stop("服务已回报的 token 用量达到预算，已停止后续请求。"); break; }
-                    Report(estimate.Description + "；仅供参考，不计入实际用量预算");
-                    request = request with { HasVerifiedCorrectionLesson = AiVerifiedCorrectionMemory.HasLesson(
-                        estimator.ApplicationDirectory, request.Settings) };
-                    using var requestSlot = tasks.AcquireRequestSlot(recoveryTask.Id);
-                    requests++;
-                    requestInFlight = true;
-                    pendingReserve = estimate.Upper; // audit estimate only when usage is unknown
-                    Save(AiTaskPhase.RequestPending);
-                    progress?.Report(new(attempts, startupFailure is null ? "本轮检测到报错，正在等待 AI 分析并调整排序…"
-                        : "本轮测试未通过，正在等待 AI 分析失败阶段和当轮日志线索…", spent) { AwaitingAi = true });
-                    reply = await AiUsageTracking.SendAsync(recoveryTask, client, request, deadline.Token,
-                        (checkpoint, response) => CommitReply(checkpoint, response, report, out plan));
-                    requestCompleted = true;
-                    requestInFlight = false;
-                    spent = recoveryTask.Current.ReportedTokens;
-                    unknown = recoveryTask.Current.UnknownUsage;
-                    unknownReserve = recoveryTask.Current.ReservedTokens;
-                    pendingReserve = 0;
-                    usage = reply.Usage is { Valid: true } validUsage ? validUsage : null;
-                    if (usage is { Input: > 0 }) estimator.Observe(estimate, usage);
-                    replyFailure = recoveryTask.Current.Feedback?.ReplyFailure ?? AiReplyFailure.None;
-                    var correctionFailure = replyFailure;
-                    var retryDeepSeekNoAction = NeedsDeepSeekActionRecovery(request, reply, plan, report);
-                    if (retryDeepSeekNoAction)
-                        correctionFailure = AiReplyFailure.InvalidPlan;
-                    if (correctionFailure == AiReplyFailure.None && reply.Succeeded
-                        && (request.CorrectionFeedback is not null || request.DeepSeekActionRecovery)
-                        && (plan is null || !plan.CanApply))
-                        correctionFailure = AiReplyFailure.InvalidPlan;
-                    if (usage is null || limits.TokenLimitReached(spent) || usage.Output > request.OutputTokenLimit
-                        || correctionFailure is not (AiReplyFailure.InvalidPlan or AiReplyFailure.InvalidJson or AiReplyFailure.InvalidStructure))
-                        break;
-
-                    var issueKey = retryDeepSeekNoAction || request.DeepSeekActionRecovery
-                        ? "DeepSeekNoExecutableAction"
-                        : correctionFailure == AiReplyFailure.InvalidPlan
-                        ? $"InvalidPlan:{recoveryTask.Current.Feedback?.PlanIssue ?? AiPlanIssue.None}" : correctionFailure.ToString();
-                    var priorForIssue = recoveryTask.Current.CorrectionIssueKeys.Count(k => k == issueKey);
-                    if (priorForIssue >= 2 || recoveryTask.Current.CorrectionIssueKeys.Length >= 5) break;
-                    var correctionText = retryDeepSeekNoAction || request.DeepSeekActionRecovery
-                        ? "DeepSeek 回复未包含可执行动作，正在进行有限的证据复核。"
-                        : correctionFailure == AiReplyFailure.InvalidPlan
-                        ? AiReplyFailureText.Describe(replyFailure, recoveryTask.Current.Feedback?.PlanIssue ?? AiPlanIssue.None)
-                        : AiReplyFailureText.Describe(replyFailure);
-                    recoveryTask.Save(recoveryTask.Current with
-                    {
-                        Phase = AiTaskPhase.Paused,
-                        CorrectionIssueKeys = [.. recoveryTask.Current.CorrectionIssueKeys, issueKey],
-                        Feedback = null, MayApply = false, Actions = [], PendingConflict = null,
-                        Message = $"正在进行有限的方案纠正（问题 {priorForIssue + 1}/2，任务 {recoveryTask.Current.CorrectionIssueKeys.Length + 1}/5）：{correctionText}"
-                    });
-                    request = retryDeepSeekNoAction || request.DeepSeekActionRecovery
-                        ? request with { DeepSeekActionRecovery = true }
-                        : request with { CorrectionFeedback = correctionText };
-                    Report(retryDeepSeekNoAction || request.DeepSeekActionRecovery
-                        ? $"DeepSeek 未给出可执行排序动作，正在按当前错误证据有限复核（同类最多 2 次，任务总计最多 5 次）；已回报用量 {spent:N0} token。"
-                        : $"AI 方案未通过本地校验，正在按校验类别请求有限纠正（同类最多 2 次，任务总计最多 5 次）；已回报用量 {spent:N0} token。");
-                }
-                if (!requestCompleted) break;
-                // Correction feedback applies to one bounded retry only, never to later diagnoses.
-                if (request.CorrectionFeedback is not null || request.DeepSeekActionRecovery)
-                    request = request with { CorrectionFeedback = null, DeepSeekActionRecovery = false };
-                if (replyFailure is AiReplyFailure.InvalidJson or AiReplyFailure.InvalidStructure
-                    && recoveryTask.Current.CorrectionIssueKeys.Length >= 5)
-                    Report("自动纠正已达到本任务 5 次上限，不再继续请求。");
-                if (replyFailure is AiReplyFailure.InvalidJson or AiReplyFailure.InvalidStructure
-                    && recoveryTask.Current.CorrectionIssueKeys.Count(k => k == replyFailure.ToString()) >= 2)
-                    Report("同类 AI 回复格式问题已自动纠正 2 次仍未通过，不再继续请求。");
-                if (replyFailure == AiReplyFailure.InvalidPlan && recoveryTask.Current.CorrectionIssueKeys.Length >= 5)
-                    Report("自动纠正已达到本任务 5 次上限，不再继续请求。");
-                else if (replyFailure == AiReplyFailure.InvalidPlan
-                    && recoveryTask.Current.CorrectionIssueKeys.Count(k => k == $"InvalidPlan:{recoveryTask.Current.Feedback?.PlanIssue ?? AiPlanIssue.None}") >= 2)
-                    Report("同类方案问题已自动纠正 2 次仍未通过，不再继续请求。");
+                var reply = await AiUsageTracking.SendAsync(recoveryTask, client, request, deadline.Token,
+                    (checkpoint, response) => CommitReply(checkpoint, response, report, out plan));
+                requestInFlight = false;
                 spent = recoveryTask.Current.ReportedTokens;
                 unknown = recoveryTask.Current.UnknownUsage;
                 unknownReserve = recoveryTask.Current.ReservedTokens;
                 pendingReserve = 0;
-                if (usage is null) Report("服务未回报有效 token 用量；实际用量未知，预估仅单独留档，不视为零，也不会继续发起 AI 请求。");
+                var usage = reply.Usage is { Valid: true } validUsage ? validUsage : null;
+                if (usage is null) Report("服务未回报有效 token 用量，已保留预估占用，未视为零消耗。");
                 startupFailure = recoveryTask.Current.Feedback?.StartupFailure;
                 replyFailure = recoveryTask.Current.Feedback?.ReplyFailure ?? AiReplyFailure.None;
                 analysis = reply.Succeeded && reply.Response is { } liveResponse
@@ -685,15 +633,10 @@ public sealed class LevelOneMaintenance
                 progress?.Report(new(attempts, replyFailure == AiReplyFailure.None
                     ? "已收到 AI 响应，正在校验。" : "AI 返回错误，已停止自动排序。", spent)
                     { ReportText = replyText });
-                if (usage is null)
-                {
-                    var diagnosis = replyFailure != AiReplyFailure.None || reply.ServiceError is not null
-                        ? "\n" + ReplyFailureDescription() : "";
-                    Stop("本次请求用量未知，已停止自动调整，避免把未知用量当作零或继续消耗；原排序及日志已保留。" + diagnosis);
-                    break;
-                }
-                if (limits.TokenLimitReached(spent) || usage.Output > request.OutputTokenLimit)
-                { Stop("服务回报的实际用量已达到预算，或服务未遵守输出上限；已停止后续请求。"); break; }
+                // A valid zero-input report still counts toward the budget, but cannot calibrate input size.
+                if (usage is { Input: > 0 }) estimator.Observe(estimate, usage);
+                if (limits.TokenLimitReached((long)spent + unknownReserve) || usage?.Output > request.OutputTokenLimit)
+                { Stop("已回报用量与未回报预估已达到预算，或服务未遵守输出上限，已停止后续请求。"); break; }
                 deadline.Token.ThrowIfCancellationRequested();
                 if (!reply.Succeeded || reply.Response is null || replyFailure != AiReplyFailure.None || reply.ServiceError is not null)
                 {
@@ -713,6 +656,7 @@ public sealed class LevelOneMaintenance
                     if (!AllowsStartupActions(report, reply.Response))
                     {
                         if (await TryTrialAsync(report, readFailure: true)) continue;
+                        if (await TrySuspectedOrderAsync(report)) continue;
                         if (await TryTrialAsync(report, suspectedFailure: true) || await TryTrialAsync(report)) continue;
                         Stop(startupFailure.Context.EnvironmentFailure || startupFailure.Diagnosis?.Category == "environment"
                             ? "本轮失败涉及电脑或系统环境，已停止自动调整；请查看原因、建议及本轮日志路径。"
@@ -728,6 +672,8 @@ public sealed class LevelOneMaintenance
                 // unreadable mod remains and red errors persist, apply the requested removal
                 // policy before trying reorder suggestions. No red never reaches this branch.
                 if (testOriginalFirst && await TryTrialAsync(report, readFailure: true)) continue;
+                if ((!plan.CanApply || seen.Any(o => o.SequenceEqual(plan.After, StringComparer.OrdinalIgnoreCase)))
+                    && await TrySuspectedOrderAsync(report)) continue;
                 if ((!plan.CanApply || seen.Any(o => o.SequenceEqual(plan.After, StringComparer.OrdinalIgnoreCase)))
                     && await TryTrialAsync(report, suspectedFailure: true)) continue;
                 if (testOriginalFirst && !plan.CanApply && reply.Response.Actions.Count == 0
@@ -902,8 +848,7 @@ public sealed class LevelOneMaintenance
             }
             var canApply = validated is { CanApply: true }
                 && (!testOriginalFirst || SafeToAct(report) && !cyclePlanBlocked)
-                && usage is not null
-                && !limits.TokenLimitReached(nextSpent)
+                && !limits.TokenLimitReached((long)nextSpent + nextReserve)
                 && (usage is null || request.OutputTokenLimit is null || usage.Output <= request.OutputTokenLimit)
                 && AllowsStartupActions(report, reply.Response!)
                 && report.Errors.Count > 0
@@ -917,20 +862,9 @@ public sealed class LevelOneMaintenance
                 conflict = conflicts.Conflicts.Select(c => RuntimeConflictResolution.FromReport(c, report,
                     catalogue, current, request.RetainedMods, version)?.RuntimeEvidence).FirstOrDefault(c => c is not null);
             var signature = MaintenanceFailureSignature.Create(report);
-            var repeatsTestedOrder = validated is { CanApply: true }
-                && seen.Any(order => order.SequenceEqual(validated.After, StringComparer.OrdinalIgnoreCase));
-            var invalidPlan = validated is { Rejected.Count: > 0 } && !(testOriginalFirst && actions is { Count: 0 })
-                || repeatsTestedOrder
-                // During a bounded correction, a syntactically valid but non-executable/empty
-                // proposal is itself a failed correction; classify it so the same-issue cap applies.
-                || request.CorrectionFeedback is not null && reply.Succeeded && actions is not null
-                    && (validated is null || !validated.CanApply);
             var failureKind = AiReplyFailureText.ServiceFailureKind(reply.ServiceError, reply.Failure != AiReplyFailure.None ? reply.Failure
                 : actions is null ? AiReplyFailure.Unspecified
-                : invalidPlan ? AiReplyFailure.InvalidPlan : AiReplyFailure.None);
-            var failurePlanIssue = failureKind == AiReplyFailure.InvalidPlan
-                ? validated?.Issue is { } issue and not AiPlanIssue.None ? issue : AiPlanIssue.Action
-                : AiPlanIssue.None;            var feedback = checkpoint.Feedback ?? MaintenanceFeedback.Capture(checkpoint.Attempts, current, report, FeedbackContext());
+                : validated is { Rejected.Count: > 0 } && !(testOriginalFirst && actions.Count == 0) ? AiReplyFailure.InvalidPlan : AiReplyFailure.None);
             return checkpoint with { Phase = AiTaskPhase.ReplySaved, ReportedTokens = nextSpent,
                 DiagnosedFailures = signature is null ? checkpoint.DiagnosedFailures
                     : checkpoint.DiagnosedFailures.Append(signature).Distinct(StringComparer.Ordinal).ToArray(),
@@ -938,14 +872,11 @@ public sealed class LevelOneMaintenance
                     ? checkpoint.DiagnosedErrors.Concat(report.ErrorSignatures).Distinct(StringComparer.Ordinal).Take(20000).ToArray()
                     : checkpoint.DiagnosedErrors,
                 OutputBudgetExhausted = failureKind == AiReplyFailure.OutputLimit,
-                CorrectionPlanPendingVerification = checkpoint.CorrectionPlanPendingVerification
-                    || canApply && checkpoint.CorrectionIssueKeys.Length > 0
-                        && (!string.IsNullOrWhiteSpace(request.CorrectionFeedback) || request.DeepSeekActionRecovery),
                 UnknownUsage = unknown || usage is null, ReservedTokens = nextReserve, LastUsage = usage,
-                Feedback = feedback with { ReplyReceived = true,
+                Feedback = checkpoint.Feedback! with { ReplyReceived = true,
                     ServiceError = reply.ServiceError?.CopyValidated(),
                     ReplyFailure = failureKind,
-                    PlanIssue = failurePlanIssue,
+                    PlanIssue = failureKind == AiReplyFailure.InvalidPlan ? validated?.Issue ?? AiPlanIssue.None : AiPlanIssue.None,
                     // Display-only summary survives a recovery checkpoint; execution still
                     // requires separately validated actions and technical evidence.
                     Analysis = reply.Succeeded && reply.Response is { } text
@@ -970,11 +901,54 @@ public sealed class LevelOneMaintenance
                 CandidatePendingApply = phase == AiTaskPhase.Completed && session is IMaintenancePreparation });
         }
         void Stop(string text) { outcome = MaintenanceOutcome.Stopped; message = text
-            + (replyFailure != AiReplyFailure.None || trialStopReason is null ? "" : "\n" + trialStopReason); }
+            + (replyFailure != AiReplyFailure.None || trialStopReason is null ? "" : "\n" + trialStopReason)
+            + (hasLatestGameReport && latestRedErrorCount > 0 ? $"\n本轮剩余红字：{latestRedErrorCount} 条。" : ""); }
         string UnsafeEvidenceReason(MaintenanceGameReport report) =>
             report.StartupFailure?.Context.Evidence.Any(e => e.Code == "TestOrderMismatch") == true
                 ? report.StartupFailure.LocalReason()
                 : "已完成 AI 分析；本轮日志采集、进程状态或异常证据未通过可操作性校验，未执行排序调整或移出模组。原排序及日志已保留。";
+        async Task<bool> TrySuspectedOrderAsync(MaintenanceGameReport report)
+        {
+            if (!testOriginalFirst || !SafeToAct(report) || AttemptLimitReached(attempts)
+                || recoveryTask is null || requestInFlight
+                || GameVersion.Parse(request.GameVersion) is not { } version) return false;
+            var fingerprint = MaintenanceFailureSignature.Create(report);
+            if (fingerprint is null) return false;
+            var savedProbe = recoveryTask.Current.SuspectedOrderProbeBase;
+            var probeBase = savedProbe is not null
+                && recoveryTask.Current.SuspectedOrderProbeFailure == fingerprint
+                && savedProbe.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(current)
+                    ? savedProbe : current.ToArray();
+            foreach (var candidate in SuspectedModFailureTrials.OrderCandidates(report, catalogue, current,
+                probeBase, request.RetainedMods, version, rules, seen))
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                var plan = AiOrderPlanner.PreparedOrder(current, candidate, catalogue, request.RetainedMods,
+                    version, rules, approvals);
+                if (!plan.CanApply || seen.Any(previous => previous.SequenceEqual(plan.After, StringComparer.OrdinalIgnoreCase))) continue;
+
+                // Journal the exact, constraint-checked local probe before touching the private
+                // test configuration. Recovery can safely replay it without another paid call.
+                var nextSeen = seen.Append(plan.After.ToArray()).ToArray();
+                recoveryTask.Save(recoveryTask.Current with { Phase = AiTaskPhase.Paused,
+                    CurrentOrder = plan.After.ToArray(), SeenOrders = nextSeen, Feedback = null,
+                    MayApply = false, Actions = [], PendingConflict = null,
+                    SuspectedOrderProbeBase = probeBase.ToArray(), SuspectedOrderProbeFailure = fingerprint,
+                    Message = "根据本轮错误来源执行局部换位复测；未确认根因。" });
+                await session.ApplyAsync(plan, deadline.Token);
+                current = plan.After.ToArray();
+                seen.Add(current);
+                Save(AiTaskPhase.Paused, clearFeedback: true);
+                var moved = SuspectedModFailureTrials.Sources(report, catalogue, current, version)
+                    .Select(id => ModDisplayName.Resolve(catalogue, version, id)).Distinct(StringComparer.Ordinal).ToArray();
+                Report("已根据本轮定义/补丁错误定位到关联模组，先对其执行通过前置与排序规则校验的相邻位置切换复测："
+                    + (moved.Length == 0 ? "已定位模组" : string.Join("、", moved))
+                    + "。这是临时测试顺序，不会保存到个人排序；若仍有同一报错，将继续验证关联候选，必要时进行可恢复的临时停用测试。\n"
+                    + string.Join("\n", plan.Notices));
+                return true;
+            }
+            return false;
+        }
         string ReplyFailureDescription() => (replyFailure == AiReplyFailure.OutputLimit ? null
             : recoveryTask?.Current.Feedback?.ServiceError?.DisplayText)
             ?? AiReplyFailureText.Describe(replyFailure, recoveryTask?.Current.Feedback?.PlanIssue ?? AiPlanIssue.None);
@@ -991,16 +965,14 @@ public sealed class LevelOneMaintenance
                 ? " 服务未遵守输出上限。" : "")
             + " 已停止自动排序，不再进行本地换位、试排除、游戏复测或后续 AI 请求。原排序及本轮日志已保留；请检查 AI 设置及错误原因后重新开始。已回报用量按实记录，未回报用量仍记为未知，不自动重复请求。";
         async Task<bool> TryTrialAsync(MaintenanceGameReport report, IReadOnlyList<string>? cycleMembers = null,
-            bool readFailure = false, bool suspectedFailure = false, IReadOnlyList<TrialExclusion>? candidateOverride = null)
+            bool readFailure = false, bool suspectedFailure = false)
         {
             deadline.Token.ThrowIfCancellationRequested();
             if (!readFailure && TryCopyFallback(report)) throw new MaintenancePauseException("本轮关联项将先自动换用其他副本进行对照；未试排除模组。");
             trialStopReason = null;
             if (readFailure && !limits.ReadFailureTrialsEnabled) return false;
             if (!readFailure && !suspectedFailure && testOriginalFirst && cycleMembers is null) return false;
-            if (suspectedFailure && (!testOriginalFirst || !SafeToAct(report)
-                || report.StartupFailure is not null
-                    && recoveryTask?.Current.Feedback?.StartupFailure?.Diagnosis?.Category != "mod")) return false;
+            if (suspectedFailure && (!testOriginalFirst || !SafeToAct(report))) return false;
             if (session is not IMaintenanceTrialSession trialSession || AttemptLimitReached(attempts)
                 || recoveryTask is null || requestInFlight || GameVersion.Parse(request.GameVersion) is not { } version)
             {
@@ -1008,12 +980,10 @@ public sealed class LevelOneMaintenance
                     : "当前会话尚不满足可恢复试排除的执行条件。";
                 return false;
             }
-            var candidates = candidateOverride ?? (readFailure
+            var candidates = readFailure
                 ? MetadataReadFailureTrials.Candidates(report, catalogue, current, request.RetainedMods, version, attempts)
-                : suspectedFailure ? SuspectedModFailureTrials.Candidates(report, catalogue, current, request.RetainedMods, version, attempts,
-                    allowModEvidenceWithoutOrderAuthority: suspectedFailure
-                        && recoveryTask?.Current.Feedback?.StartupFailure?.Diagnosis?.Category == "mod")
-                : TrialExclusionPlanning.Candidates(report, catalogue, current, request.RetainedMods, version, attempts, cycleMembers));
+                : suspectedFailure ? SuspectedModFailureTrials.Candidates(report, catalogue, current, request.RetainedMods, version, attempts)
+                : TrialExclusionPlanning.Candidates(report, catalogue, current, request.RetainedMods, version, attempts, cycleMembers);
             TrialExclusion? trial = null;
             AiOrderPlan? plan = null;
             foreach (var candidate in candidates)
@@ -1036,7 +1006,7 @@ public sealed class LevelOneMaintenance
                     : "已检查全部关联候选，均违反排序约束或已测试过，未重复执行。";
                 return false;
             }
-            var batch = candidateOverride is null && !readFailure && !suspectedFailure && cycleMembers is null
+            var batch = !readFailure && !suspectedFailure && cycleMembers is null
                 ? TrialExclusionPlanning.Batch(report, catalogue, current, request.RetainedMods, version, trial) : [trial];
             if (batch.Length > 1)
             {
@@ -1051,7 +1021,7 @@ public sealed class LevelOneMaintenance
             trials = trials.Concat(batch).ToArray();
             // Persist authority before the test adapter can apply it. This is deliberately separate
             // from user approvals and cannot authorize publication to the personal game configuration.
-            recoveryTask!.Save(recoveryTask.Current with { TrialExclusions = trials, PendingConflict = null,
+            recoveryTask.Save(recoveryTask.Current with { TrialExclusions = trials, PendingConflict = null,
                 MayApply = false, Actions = [], Message = readFailure ? MetadataReadFailureTrials.ReadFailureRemovalReason
                     : suspectedFailure ? "已记录疑似故障模组验证，临时停用关联项等待复测；尚未确认根因。" : "已记录临时试排除，等待复测；尚未确认根因。" });
             trialSession.AuthorizeTrialExclusions(trials);
@@ -1060,8 +1030,7 @@ public sealed class LevelOneMaintenance
             current = plan.After.ToArray();
             seen.Add(current);
             Save(AiTaskPhase.Paused, clearFeedback: true);
-            Report((batch.Any(t => t.CascadingFailureRemoval) ? "移除前序故障项后发现可唯一归属的新红字，连带验证："
-                : readFailure ? MetadataReadFailureTrials.ReadFailureRemovalReason + "："
+            Report((readFailure ? MetadataReadFailureTrials.ReadFailureRemovalReason + "："
                 : suspectedFailure ? "疑似故障模组验证：临时停用 " : batch.Length > 1 ? $"合并试排除 {batch.Length} 组独立错误关联项，一次复测：" : "临时试排除：")
                 + string.Join("、", batch.SelectMany(t => t.RemovedIds).Select(id => ModDisplayName.Resolve(catalogue, version, id)))
                 + (readFailure ? "；正在复测，结束后由桌面会话结算此移出范围。" : "；尚未证明各项根因。结束后恢复原排序，移除仍按用户设置确认。")
@@ -1091,45 +1060,11 @@ public sealed class LevelOneMaintenance
                     ReplyFailure = replyFailure,
                     ExistingErrorsOnly = existingErrorsOnly, Analysis = analysis, HasWarnings = hasWarnings,
                     HasVulkanConfigurationWarning = hasVulkanConfigurationWarning, LogPaths = logPaths,
-                    CopyFallbackPackageId = copyFallbackPackageId };
+                    CopyFallbackPackageId = copyFallbackPackageId,
+                    RemainingRedErrorCount = hasLatestGameReport ? latestRedErrorCount : 0,
+                    HasGameTestReport = hasLatestGameReport };
     }
 
-    private static bool NeedsDeepSeekActionRecovery(AiRequest request, AiClientResult reply, AiOrderPlan? plan,
-        MaintenanceGameReport report)
-    {
-        // This recovery is deliberately isolated to DeepSeek models. Other providers keep
-        // their existing empty-action behavior and never receive the DeepSeek-specific prompt.
-        if (!AiChatCompatibility.IsDeepSeek(request.Settings.Model)
-            || !reply.Succeeded
-            || reply.Response is not { Actions.Count: 0, Conflicts.Count: 0 } response
-            || plan is { CanApply: true }
-            || report.Errors.Count == 0
-            || !HasRequiredOrderViolation(request)
-            || !SafeToAct(report)
-            || !AllowsStartupActions(report, response))
-            return false;
-
-        // A bounded evidence re-check is still subject to valid usage and existing issue/task caps.
-        return true;
-    }
-    private static bool HasRequiredOrderViolation(AiRequest request)
-    {
-        // Do not spend a DeepSeek retry on an empty plan when the current snapshot has
-        // no mechanically verifiable, actionable required-order defect. This avoids
-        // changing the established suspected-mod failure flow for non-orderable errors.
-        var context = AiOutboundContext.Create(request);
-        var positions = context.CurrentOrder.Select((id, index) => (id, index))
-            .ToDictionary(x => x.id, x => x.index, StringComparer.OrdinalIgnoreCase);
-        foreach (var fact in context.ModRequirements)
-        {
-            if (!positions.TryGetValue(fact.PackageId, out var owner)) continue;
-            if (fact.Dependencies.Any(dependency => positions.TryGetValue(dependency, out var dependencyIndex)
-                && dependencyIndex > owner)) return true;
-        }
-        return context.OrderRules.Any(rule => rule.Required && rule.OriginalOrderIndex is null
-            && positions.TryGetValue(rule.Before, out var before) && positions.TryGetValue(rule.After, out var after)
-            && before > after);
-    }
     private static bool SafeToAct(MaintenanceGameReport report) => report.CanDiagnose
         && report.StartupFailure?.Context.Evidence.Any(e => e.Code == "TestOrderMismatch") != true
         && MaintenanceFailureSignature.KnownNonOrderableRuntimeFailure(report) is null;

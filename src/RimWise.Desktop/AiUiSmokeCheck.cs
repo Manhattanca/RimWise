@@ -34,6 +34,109 @@ internal static class AiUiSmokeCheck
         };
     }
 
+    internal static void AttachDsh(MainWindow window, string output)
+    {
+        window.ContentRendered += async (_, _) =>
+        {
+            Directory.CreateDirectory(output);
+            try
+            {
+                var detectedDshPath = await RunDshSettingsAsync(window, output);
+                File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new
+                {
+                    Passed = true,
+                    AutoDiscoveredExecutable = detectedDshPath,
+                    Checks = new[] { "local DSH ACP settings UI", "automatic DSH executable discovery when available", "opaque model option selection and persistence",
+                        "provider switching isolation", "strict secret-store isolation", "synthetic metered model-check path without real network or sorting" }
+                }, new JsonSerializerOptions { WriteIndented = true }));
+                window.ViewModel.MarkExported();
+                Application.Current.Shutdown(0);
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(Path.Combine(output, "failure.txt"), ex.ToString());
+                window.ViewModel.MarkExported();
+                Application.Current.Shutdown(1);
+            }
+        };
+    }
+
+    private static async Task<string> RunDshSettingsAsync(MainWindow window, string output)
+    {
+        window.LoadSample();
+        var flashValue = "[\"deepseek-account\",\"deepseek-flash\"]";
+        var proValue = "[\"deepseek-account\",\"deepseek-v4-pro\"]";
+        var fakeClient = new FakeClient
+        {
+            Response = _ => Task.FromResult(new AiConnectionResult(true, "DSH ACP connected.")
+            {
+                ModelOptions = [new AiModelOption(flashValue, "DeepSeek-V4.1-Flash"), new AiModelOption(proValue, "DeepSeek-V4-Pro")],
+                SelectedModelValue = flashValue
+            })
+        };
+        var store = new AiSettingsStore(Path.Combine(output, "DSH settings isolated"));
+        var detectedDshPath = DshInstallationLocator.FindExecutable();
+        var settings = new AiSettingsWindow(AiSettings.Default with
+        {
+            Provider = AiProviderKind.DeepSeekHarness,
+            Endpoint = "",
+            Model = "",
+            DshExecutablePath = ""
+        }, store, new StrictSecrets(), fakeClient) { Owner = window };
+        settings.Show();
+        try
+        {
+            await Layout(settings);
+            Assert(settings.DshPanel.Visibility == Visibility.Visible
+                && settings.EndpointPanel.Visibility == Visibility.Collapsed
+                && settings.ApiKeyPanel.Visibility == Visibility.Collapsed
+                && settings.ManualModelBox.IsChecked == false
+                && (detectedDshPath.Length == 0 || settings.DshExecutableBox.Text == detectedDshPath),
+                "DSH settings should show only local ACP settings and hide API endpoint/key/manual model controls.");
+            var fieldHeight = settings.ProviderBox.Height;
+            Assert(new FrameworkElement[] { settings.DshExecutableBox, settings.BrowseDshButton, settings.EndpointBox,
+                    settings.ApiKeyBox, settings.ModelListBox, settings.ModelBox, settings.FetchModelsButton,
+                    settings.ReplaceKeyButton, settings.TestConnectionButton }
+                .All(control => Math.Abs(control.Height - fieldHeight) < 0.1),
+                "AI settings single-line inputs, selectors and adjacent actions must share the service selector height.");
+            await settings.TestConnectionAsync(fetchModels: true);
+            await Layout(settings);
+            Assert(fakeClient.Count == 1 && settings.ModelListBox.SelectedItem is AiModelOption selected
+                && selected.DisplayName == "DeepSeek-V4.1-Flash" && selected.Value == flashValue
+                && settings.ModelListBox.Items.Count == 2
+                && settings.ModelListBox.Items.Cast<AiModelOption>().Any(option => option.DisplayName == "DeepSeek-V4-Pro" && option.Value == proValue)
+                && settings.ModelListBox.Visibility == Visibility.Visible && settings.ModelBox.Visibility == Visibility.Collapsed,
+                "DSH account model choices were not displayed exclusively in the selector with readable labels.");
+            PrototypeSmokeCheck.SavePreview(settings, Path.Combine(output, "DSH-已选模型布局.png"));
+            await settings.TestConnectionAsync();
+            var connectionTask = store.Tasks.Inspect().Single().Checkpoint!;
+            Assert(fakeClient.Count == 2 && fakeClient.ProbeCount == 1
+                && connectionTask.Kind == AiTaskKind.Connection && connectionTask.UnknownUsage
+                && connectionTask.ReservedTokens == 384,
+                "DSH test connection did not perform a metered model probe or preserve unknown usage.");
+            await settings.PersistSettingsAsync();
+            var saved = store.Load();
+            Assert(saved.Provider == AiProviderKind.DeepSeekHarness && saved.Model == "DeepSeek-V4.1-Flash"
+                && saved.DshModelValue == flashValue && saved.DshExecutablePath == settings.DshExecutableBox.Text
+                && string.IsNullOrEmpty(saved.Endpoint), "DSH selection persisted incorrectly or leaked API endpoint data.");
+            settings.ProviderBox.SelectedIndex = 0;
+            Assert(settings.DshPanel.Visibility == Visibility.Collapsed
+                && settings.ApiKeyPanel.Visibility == Visibility.Visible
+                && settings.ManualModelBox.IsChecked == true && settings.ModelListBox.ItemsSource is null
+                && settings.ModelListBox.Visibility == Visibility.Collapsed && settings.ModelBox.Visibility == Visibility.Visible,
+                "Switching to an API provider retained DSH-only model options.");
+            settings.ProviderBox.SelectedIndex = AiServicePresets.All.Count;
+            Assert(settings.DshPanel.Visibility == Visibility.Visible
+                && settings.ApiKeyPanel.Visibility == Visibility.Collapsed
+                && settings.DshExecutableBox.Text == saved.DshExecutablePath,
+                "Switching back to DSH did not restore its local executable path.");
+            Assert(fakeClient.Count == 2 && store.Tasks.Inspect().Count == 1,
+                "DSH UI test did not retain its metered connection-check record.");
+            return detectedDshPath;
+        }
+        finally { settings.Close(); }
+    }
+
     private static async Task RunAsync(MainWindow window, string output)
     {
         window.LoadSample();
@@ -196,6 +299,56 @@ internal static class AiUiSmokeCheck
             AssertBrush(((ComboBoxItem)settings.ProviderBox.Items[0]).Foreground, "TextBrush");
             settings.ProviderBox.IsDropDownOpen = false;
             Assert(settings.FindName("PermissionBox") is null, "Mode selection remained in API settings.");
+            var dshChoiceValue = JsonSerializer.Serialize("[\"deepseek-official\",\"sample-model\"]");
+            var dshClient = new FakeClient
+            {
+                Response = _ => Task.FromResult(new AiConnectionResult(true, "DSH ACP connected.")
+                {
+                    ModelOptions = [new AiModelOption(dshChoiceValue, "sample-model")],
+                    SelectedModelValue = dshChoiceValue
+                })
+            };
+            var dshStore = new AiSettingsStore(Path.Combine(output, "DSH 配置"));
+            var dshSettings = new AiSettingsWindow(AiSettings.Default with
+            {
+                Provider = AiProviderKind.DeepSeekHarness,
+                Endpoint = "",
+                Model = "",
+                DshExecutablePath = Path.Combine(output, "fake DSH", "DeepSeek Harness.exe")
+            }, dshStore, new StrictSecrets(), dshClient) { Owner = window };
+            dshSettings.Show();
+            try
+            {
+                await Layout(dshSettings);
+                Assert(dshSettings.DshPanel.Visibility == Visibility.Visible
+                    && dshSettings.EndpointPanel.Visibility == Visibility.Collapsed
+                    && dshSettings.ApiKeyPanel.Visibility == Visibility.Collapsed
+                    && dshSettings.ManualModelBox.IsChecked == false,
+                    "DSH provider UI must show local ACP settings and hide endpoint/key/manual model fields.");
+                await dshSettings.TestConnectionAsync(fetchModels: true);
+                Assert(dshClient.Count == 1 && dshSettings.ModelListBox.SelectedItem is AiModelOption selected
+                    && selected.DisplayName == "sample-model", "DSH model options were not shown with readable labels.");
+                await Layout(dshSettings);
+                Assert(dshSettings.ModelListBox.Visibility == Visibility.Visible
+                    && dshSettings.ModelBox.Visibility == Visibility.Collapsed
+                    && dshSettings.ModelListBox.ActualHeight >= dshSettings.FetchModelsButton.ActualHeight - 1,
+                    "DSH model selection must use one visible selector aligned with its action button.");
+                PrototypeSmokeCheck.SavePreview(dshSettings, Path.Combine(output, "DSH-已选模型布局.png"));
+                await dshSettings.PersistSettingsAsync();
+                var savedDsh = dshStore.Load();
+                Assert(savedDsh.Provider == AiProviderKind.DeepSeekHarness && savedDsh.Model == "sample-model"
+                    && savedDsh.DshModelValue == dshChoiceValue && savedDsh.DshExecutablePath == dshSettings.DshExecutableBox.Text,
+                    "DSH settings were not saved with the selected opaque model value.");
+                dshSettings.ProviderBox.SelectedIndex = 0;
+                Assert(dshSettings.DshPanel.Visibility == Visibility.Collapsed && dshSettings.ApiKeyPanel.Visibility == Visibility.Visible
+                    && dshSettings.ManualModelBox.IsChecked == true && dshSettings.ModelListBox.ItemsSource is null,
+                    "Switching from DSH to API left DSH-only model options active.");
+                dshSettings.ProviderBox.SelectedIndex = AiServicePresets.All.Count;
+                Assert(dshSettings.DshPanel.Visibility == Visibility.Visible && dshSettings.ApiKeyPanel.Visibility == Visibility.Collapsed
+                    && dshSettings.DshExecutableBox.Text == savedDsh.DshExecutablePath,
+                    "Switching back to DSH did not restore its local executable configuration.");
+            }
+            finally { dshSettings.Close(); }
             window.AvailableSortBox.SelectedIndex = 1;
             Assert(window.ViewModel.AvailableSortField == Presentation.AvailableModSortField.PackageId, "Available sort selection stopped working.");
             window.AvailableSortBox.SelectedIndex = 0;
@@ -232,17 +385,33 @@ internal static class AiUiSmokeCheck
         public void Delete(string name) => throw new InvalidOperationException("Smoke check must not delete a secret.");
     }
 
+    private sealed class StrictSecrets : ISecretStore
+    {
+        public string? Read(string name) => throw new InvalidOperationException("DSH provider must not read API secrets.");
+        public void Write(string name, string value) => throw new InvalidOperationException("DSH provider must not save API secrets.");
+        public void Delete(string name) => throw new InvalidOperationException("DSH provider must not change API secrets.");
+    }
+
     private static AiConnectionResult GoodConnection() => new(true, "连接与鉴权检查通过。未调用模型生成。");
 
     private sealed class FakeClient : IAiClient
     {
         private int count;
+        private int probeCount;
         public int Count => Volatile.Read(ref count);
+        public int ProbeCount => Volatile.Read(ref probeCount);
         internal Func<CancellationToken, Task<AiConnectionResult>> Response = _ => Task.FromResult(GoodConnection());
+        internal Func<AiRequest, CancellationToken, Task<AiClientResult>> ProbeResponse = (_, _) =>
+            Task.FromResult(new AiClientResult(true, "模型调用通过。", null, null));
         public Task<AiConnectionResult> TestConnectionAsync(AiSettings settings, string? key, CancellationToken token)
         {
             Interlocked.Increment(ref count);
             return Response(token);
+        }
+        public Task<AiClientResult> ProbeModelAsync(AiRequest request, CancellationToken token)
+        {
+            Interlocked.Increment(ref probeCount);
+            return ProbeResponse(request, token);
         }
         public Task<AiClientResult> GetSuggestionAsync(AiRequest request, CancellationToken token) =>
             throw new InvalidOperationException("Connection test must not request a sorting suggestion.");

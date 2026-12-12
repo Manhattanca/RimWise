@@ -25,7 +25,7 @@
                 <DataGridTextColumn Header="变化" Binding="{Binding Change}" Width="130" />
             </DataGrid.Columns>
         </DataGrid>
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+        <StackPanel x:Name="ActionButtons" Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
             <Button x:Name="ConfirmButton" IsDefault="True" Content="载入清单" Click="Confirm_Click" />
             <Button x:Name="CancelButton" IsCancel="True" Content="取消" />
         </StackPanel>

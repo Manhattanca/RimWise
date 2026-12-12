@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Diagnostics;
 using RimWise.Core;
 using RimWise.Integration.AI;
 using RimWise.Integration.Safety;
@@ -44,6 +45,8 @@ public static class OrdinaryGameTest
 internal sealed class OrdinaryGameTestSession : ILevelOneGameSession, IMaintenanceTrialSession
 {
     private static readonly SemaphoreSlim InProcessLease = new(1, 1);
+    private static readonly TimeSpan TestLeaseWaitLimit = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan TestLeasePollInterval = TimeSpan.FromMilliseconds(150);
     private readonly OrdinaryGameTestOptions options;
     private readonly ModCatalogue catalogue;
     private readonly string[] retained;
@@ -117,50 +120,90 @@ internal sealed class OrdinaryGameTestSession : ILevelOneGameSession, IMaintenan
         return true;
     }
 
-    public Task BeginAsync(CancellationToken token)
+    public async Task BeginAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (finished || SessionDirectory is not null || !InProcessLease.Wait(0))
             throw new InvalidOperationException("已有测试运行或会话已经使用。");
         inProcessLease = true;
-        Directory.CreateDirectory(ScopedPaths.Ordinary(options.TestRoot));
-        lease = new FileStream(ScopedPaths.Child(options.TestRoot, "ordinary-game-test.lock"),
-            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        CheckPersonalConfig();
-        if (GameProcessService.IsAnyRunning()) throw new InvalidOperationException("游戏正在运行，取消测试。");
-        TestDataRetention.EnsureTestSpace(options.TestRoot);
-        languageFolder = GameTestLaunch.ReadLanguage(options.PersonalConfigPath);
-        SessionDirectory = ScopedPaths.Child(options.TestRoot, "game-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(SessionDirectory);
-        OrdinaryGameRunner.WriteNew(ScopedPaths.Child(SessionDirectory, "session.json"), new
-        {
-            Schema = 1, Version = options.Version.ToString(), Executable = executable,
-            OriginalConfigHash = originalHash, InitialOrder = current, options.MaximumSeconds, LanguageFolder = languageFolder,
-            GameLaunchCallsAI = false, WritesPersonalConfiguration = false
-        });
-        // Capture the exact session input, not whatever the UI happens to show when
-        // the user exports later. No Mod descriptions, code or arbitrary files.
         try
         {
-            var snapshot = new
+            Directory.CreateDirectory(ScopedPaths.Ordinary(options.TestRoot));
+            lease = await AcquireTestLeaseAsync(ScopedPaths.Child(options.TestRoot, "ordinary-game-test.lock"), token);
+            CheckPersonalConfig();
+            if (GameProcessService.IsAnyRunning()) throw new InvalidOperationException("游戏正在运行，取消测试。");
+            TestDataRetention.EnsureTestSpace(options.TestRoot);
+            languageFolder = GameTestLaunch.ReadLanguage(options.PersonalConfigPath);
+            SessionDirectory = ScopedPaths.Child(options.TestRoot, "game-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(SessionDirectory);
+            OrdinaryGameRunner.WriteNew(ScopedPaths.Child(SessionDirectory, "session.json"), new
             {
-                Schema = 1, CapturedUtc = DateTimeOffset.UtcNow, Version = options.Version.ToString(),
-                Order = current, Retained = retained, Rules = rules, catalogue.UnverifiedOrderIdentifiers,
-                Installations = catalogue.Installations.Select(mod => new
+                Schema = 1, Version = options.Version.ToString(), Executable = executable,
+                OriginalConfigHash = originalHash, InitialOrder = current, options.MaximumSeconds, LanguageFolder = languageFolder,
+                GameLaunchCallsAI = false, WritesPersonalConfiguration = false
+            });
+            // Capture the exact session input, not whatever the UI happens to show when
+            // the user exports later. No Mod descriptions, code or arbitrary files.
+            try
+            {
+                var snapshot = new
                 {
-                    mod.PackageId, mod.Name, mod.Directory, mod.Source, mod.WorkshopId,
-                    MetadataReadable = mod.Metadata is not null, mod.RecoveredIdentity,
-                    mod.Metadata?.ReleaseVersion, mod.Metadata?.SupportedVersions, mod.Metadata?.Requirements, mod.Diagnostics
-                }).ToArray()
-            };
-            using var document = System.Text.Json.JsonDocument.Parse(new DiagnosticRedactor().Json(
-                System.Text.Json.JsonSerializer.Serialize(snapshot)));
-            OrdinaryGameRunner.WriteNew(ScopedPaths.Child(SessionDirectory, "catalogue-snapshot.json"), document.RootElement);
+                    Schema = 1, CapturedUtc = DateTimeOffset.UtcNow, Version = options.Version.ToString(),
+                    Order = current, Retained = retained, Rules = rules, catalogue.UnverifiedOrderIdentifiers,
+                    Installations = catalogue.Installations.Select(mod => new
+                    {
+                        mod.PackageId, mod.Name, mod.Directory, mod.Source, mod.WorkshopId,
+                        MetadataReadable = mod.Metadata is not null, mod.RecoveredIdentity,
+                        mod.Metadata?.ReleaseVersion, mod.Metadata?.SupportedVersions, mod.Metadata?.Requirements, mod.Diagnostics
+                    }).ToArray()
+                };
+                using var document = System.Text.Json.JsonDocument.Parse(new DiagnosticRedactor().Json(
+                    System.Text.Json.JsonSerializer.Serialize(snapshot)));
+                OrdinaryGameRunner.WriteNew(ScopedPaths.Child(SessionDirectory, "catalogue-snapshot.json"), document.RootElement);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                or System.Text.Json.JsonException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+            { DiagnosticEventLog.Current?.Record("game-test", "catalogue-evidence-unavailable", ex.GetType().Name); }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
-            or System.Text.Json.JsonException or System.Text.RegularExpressions.RegexMatchTimeoutException)
-        { DiagnosticEventLog.Current?.Record("game-test", "catalogue-evidence-unavailable", ex.GetType().Name); }
-        return Task.CompletedTask;
+        catch
+        {
+            // If startup cleanup owns the cross-process file briefly, a cancellation or
+            // timeout must not strand this process-local guard after BeginAsync fails.
+            if (lease is null && inProcessLease)
+            {
+                InProcessLease.Release();
+                inProcessLease = false;
+            }
+            throw;
+        }
+    }
+
+    private async Task<FileStream> AcquireTestLeaseAsync(string path, CancellationToken token)
+    {
+        var timer = Stopwatch.StartNew();
+        var waitingReported = false;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException ex) when (IsSharingViolation(ex))
+            {
+                if (timer.Elapsed >= TestLeaseWaitLimit)
+                    throw new IOException("RimWise 仍在整理或使用自动测试数据；已等待 30 秒，测试尚未开始。请稍后重试。", ex);
+                if (!waitingReported)
+                {
+                    waitingReported = true;
+                    progress?.Report(new(0, 0, 0) { Phase = "正在等待 RimWise 完成测试数据整理…" });
+                }
+                await Task.Delay(TestLeasePollInterval, token).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static bool IsSharingViolation(IOException exception)
+    {
+        var win32Error = exception.HResult & 0xFFFF;
+        return win32Error is 32 or 33; // ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION
     }
 
     public async Task<MaintenanceGameReport> TestAsync(IReadOnlyList<string> order, CancellationToken token)

@@ -51,7 +51,7 @@ internal sealed record AiOutboundContext(string GameVersion, IReadOnlyList<strin
         "DuplicateOrderEntry", "DuplicateActiveInstallation", "DependencyLoadsAfter", "LoadBeforeViolated",
         "LoadAfterViolated", "DeclaredConflict", "OrderingCycle", "OrderingCycleDeferred", "CustomRuleViolated", "GameStartupFailed", "GameLogError",
         "GameContentLoadsAfter", "GameMissingXmlParent", "GameTypeLoadFailure", "GameModContentFailure", "GamePatchFailure",
-        "GameInitializationFailure", "GameHarmonyFailure", "GameTestBlockingFailure"
+        "GameInitializationFailure", "GameHarmonyFailure", "GameTestBlockingFailure", "GameStackCodeAssociation"
     };
 
     internal static AiOutboundContext Create(AiRequest request)

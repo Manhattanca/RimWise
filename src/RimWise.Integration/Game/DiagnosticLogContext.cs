@@ -27,7 +27,7 @@ internal static partial class DiagnosticLogContext
     [GeneratedRegex(@"\bin\s+([A-Za-z0-9_.-]+\.dll)(?=[:\s]|$)", RegexOptions.IgnoreCase)]
     private static partial Regex StackAssemblies();
 
-    [GeneratedRegex(@"(?:\bClass\s*=\s*[""']|(?:type(?: initializer for)?|Could not find type named)\s+[""'])([A-Za-z_][A-Za-z0-9_.+`-]{0,159})", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:\bClass\s*=\s*[""']?|(?:type(?: initializer for)?|Could not find type named)\s+[""']?)([A-Za-z_][A-Za-z0-9_.+`-]{0,159})", RegexOptions.IgnoreCase)]
     private static partial Regex ConcreteTypes();
 
     [GeneratedRegex(@"Could not (?:load|resolve) type of field\s+['""\x60]([A-Za-z_][A-Za-z0-9_.+`]{0,159}):[A-Za-z_][A-Za-z0-9_]*['""\x60]", RegexOptions.IgnoreCase)]

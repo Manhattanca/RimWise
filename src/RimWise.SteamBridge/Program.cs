@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using System.Text;
 using System.Text.Json;
 using Steamworks;
@@ -38,12 +39,13 @@ internal static class Program
                 || request.Operation == "search" && (string.IsNullOrWhiteSpace(request.SearchText)
                     || request.SearchText.Length > 200 || request.SearchText.Any(char.IsControl)))
                 throw new InvalidDataException("Steam 操作或工坊编号无效。");
-            // The user-scoped UGC interface must run in RimWorld's consumer AppID context.
-            // Steam may briefly show that AppID as active while this helper is alive; it is not
-            // a RimWorld process. Keep calls batched and let this short-lived helper shut down.
             Environment.SetEnvironmentVariable("SteamAppId", RimWorld.ToString());
             Environment.SetEnvironmentVariable("SteamGameId", RimWorld.ToString());
-            if (!SteamAPI.IsSteamRunning()) throw new IOException("请先启动 Steam 并登录。");
+            if (!SteamAPI.IsSteamRunning())
+            {
+                if (request.Operation != "unsubscribe-many") throw new IOException("请先启动 Steam 并登录。");
+                WaitForSteamClient(new PublishedFileId_t(ulong.Parse(request.Ids[0])));
+            }
             if (!(initialized = SteamAPI.Init())) throw new IOException("Steam 接口初始化失败；请确认 Steam 正在运行且已登录。");
             if (!SteamUser.BLoggedOn() || SteamUtils.GetAppID().m_AppId != RimWorld
                 || !SteamApps.BIsSubscribedApp(new AppId_t(RimWorld)))
@@ -347,143 +349,210 @@ internal static class Program
         PumpUntil(() => !State(id).Subscribed, TimeSpan.FromSeconds(15));
     }
 
-    private sealed record UnsubscribeOutcome(bool Success, string? Error);
-
-    // Batch validation and bounded parallel API calls avoid starting Steamworks once per mod
-    // and avoid a separate network metadata query for every selected item.
     private static void UnsubscribeMany(PublishedFileId_t[] ids)
     {
-        var outcomes = ids.ToDictionary(id => id, _ => new UnsubscribeOutcome(false, "尚未处理。"));
-        var eligible = new List<PublishedFileId_t>();
-        // Steam's UGC details query has a per-request item limit. Keep these metadata
-        // validations small, but do them inside the same already-running bridge session.
-        foreach (var detailBatch in ids.Chunk(32))
+        var result = new List<Item>(ids.Length);
+        foreach (var batch in ids.Chunk(32))
         {
-            var detailsQuery = SteamUGC.CreateQueryUGCDetailsRequest(detailBatch, (uint)detailBatch.Length);
-            if (detailsQuery == UGCQueryHandle_t.Invalid)
+            try { VerifyItems(batch); }
+            catch (IOException ex)
             {
-                foreach (var id in detailBatch) outcomes[id] = new(false, "无法创建工坊项目核验请求，未修改订阅。");
+                Progress(batch[0], "本批未执行：" + ex.Message);
+                result.AddRange(batch.Select(State));
                 continue;
             }
+            var subscribed = batch.Where(id => State(id).Subscribed).ToArray();
+            if (subscribed.Length == 0)
+            {
+                result.AddRange(batch.Select(State));
+                continue;
+            }
+
+            try { WaitForSteamIdle(subscribed[0]); }
+            catch (IOException ex)
+            {
+                Progress(subscribed[0], "本批未执行：" + ex.Message);
+                result.AddRange(batch.Select(State));
+                continue;
+            }
+            var callbacks = new List<CallResult<RemoteStorageUnsubscribePublishedFileResult_t>>(subscribed.Length);
+            var completed = 0;
             try
             {
-                var reply = Wait<SteamUGCQueryCompleted_t>(SteamUGC.SendQueryUGCRequest(detailsQuery), TimeSpan.FromSeconds(60));
-                if (reply.m_eResult != EResult.k_EResultOK || reply.m_handle != detailsQuery || reply.m_unNumResultsReturned > detailBatch.Length)
-                    throw new IOException($"Steam 未返回完整工坊资料：{reply.m_eResult}，未修改订阅。");
-                var expected = detailBatch.ToHashSet();
-                for (uint index = 0; index < reply.m_unNumResultsReturned; index++)
+                foreach (var id in subscribed)
                 {
-                    if (!SteamUGC.GetQueryUGCResult(detailsQuery, index, out var details)) continue;
-                    if (!expected.Remove(details.m_nPublishedFileId))
-                        throw new IOException("Steam 返回了重复或无关工坊项目，未修改订阅。");
-                    if (details.m_eResult != EResult.k_EResultOK)
-                        outcomes[details.m_nPublishedFileId] = new(false, $"Steam 无法读取项目详情：{details.m_eResult}，未修改订阅。");
-                    else if (details.m_nConsumerAppID.m_AppId != RimWorld)
-                        outcomes[details.m_nPublishedFileId] = new(false, "项目不属于环世界，未修改订阅。");
-                    else eligible.Add(details.m_nPublishedFileId);
+                    var call = SteamUGC.UnsubscribeItem(id);
+                    if (call == SteamAPICall_t.Invalid) { completed++; continue; }
+                    var callback = CallResult<RemoteStorageUnsubscribePublishedFileResult_t>.Create((_, _) => completed++);
+                    callbacks.Add(callback);
+                    callback.Set(call);
                 }
-                foreach (var id in expected) outcomes[id] = new(false, "Steam 未返回此项目详情，未修改订阅。");
+                Progress(subscribed[0], $"已批量提交 {subscribed.Length} 个取消订阅请求，等待 Steam 确认…");
+                try { PumpUntil(() => completed == subscribed.Length, TimeSpan.FromSeconds(60)); }
+                catch (TimeoutException) { /* Per-item state below is authoritative; missing callbacks are never treated as success. */ }
             }
-            catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException)
-            {
-                foreach (var id in detailBatch) outcomes[id] = new(false, ex.Message);
-            }
-            finally { SteamUGC.ReleaseQueryUGCRequest(detailsQuery); }
-        }
+            finally { foreach (var callback in callbacks) callback.Dispose(); }
 
-        var subscribed = new HashSet<PublishedFileId_t>();
-        try { subscribed = SubscribedItemIds(); }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException)
-        {
-            eligible.Clear();
-            foreach (var id in ids) outcomes[id] = new(false, "无法读取 Steam 订阅清单，未修改订阅：" + ex.Message);
+            try { PumpUntil(() => subscribed.All(id => !State(id).Subscribed), TimeSpan.FromSeconds(15)); }
+            catch (TimeoutException) { }
+            result.AddRange(batch.Select(State));
         }
-        var toUnsubscribe = new List<PublishedFileId_t>();
-        foreach (var id in eligible)
-            if (subscribed.Contains(id)) toUnsubscribe.Add(id);
-            else outcomes[id] = new(true, null);
+        Write(new { Kind = "result", Success = true, Operation = "unsubscribe-many", Items = result });
+    }
 
-        // Queue every independent unsubscribe request in this helper session, then wait for
-        // their callbacks as one group. Waiting for each group and re-reading every item after
-        // each group kept Steam's game-activity marker alive much longer on large selections.
-        var callbacks = new List<CallResult<RemoteStorageUnsubscribePublishedFileResult_t>>(toUnsubscribe.Count);
-        var settled = new HashSet<PublishedFileId_t>();
-        var accepted = new HashSet<PublishedFileId_t>();
-        var callbackCount = 0;
+    private static void VerifyItems(PublishedFileId_t[] ids)
+    {
+        var query = SteamUGC.CreateQueryUGCDetailsRequest(ids, (uint)ids.Length);
+        if (query == UGCQueryHandle_t.Invalid) throw new IOException("无法核对待取消订阅的工坊项目；未处理本批项目。");
         try
         {
-            for (var index = 0; index < toUnsubscribe.Count; index++)
+            var reply = Wait<SteamUGCQueryCompleted_t>(SteamUGC.SendQueryUGCRequest(query), TimeSpan.FromSeconds(60));
+            if (reply.m_eResult != EResult.k_EResultOK || reply.m_handle != query || reply.m_unNumResultsReturned != ids.Length)
+                throw new IOException("Steam 未返回完整工坊资料；未处理本批项目。");
+            var expected = ids.ToHashSet();
+            for (uint i = 0; i < reply.m_unNumResultsReturned; i++)
             {
-                var id = toUnsubscribe[index];
-                if (index == 0 || (index + 1) % 16 == 0 || index == toUnsubscribe.Count - 1)
-                    Progress(id, $"正在批量提交取消订阅请求（{index + 1}/{toUnsubscribe.Count}）");
-                var call = SteamUGC.UnsubscribeItem(id);
-                if (call == SteamAPICall_t.Invalid)
-                {
-                    outcomes[id] = new(false, "Steam 拒绝了取消订阅请求。");
-                    continue;
-                }
-                var callback = CallResult<RemoteStorageUnsubscribePublishedFileResult_t>.Create((reply, failed) =>
-                {
-                    settled.Add(id);
-                    callbackCount++;
-                    if (failed || reply.m_eResult != EResult.k_EResultOK || reply.m_nPublishedFileId != id)
-                    {
-                        outcomes[id] = new(false, "Steam 未确认取消订阅：" + (failed ? "回调失败。" : reply.m_eResult.ToString()));
-                    }
-                    else
-                    {
-                        outcomes[id] = new(false, "Steam 已接收请求，正在核对订阅状态。");
-                        accepted.Add(id);
-                    }
-                });
-                callbacks.Add(callback);
-                callback.Set(call);
+                if (!SteamUGC.GetQueryUGCResult(query, i, out var details) || !expected.Remove(details.m_nPublishedFileId)
+                    || details.m_eResult != EResult.k_EResultOK || details.m_nConsumerAppID.m_AppId != RimWorld || (int)details.m_eFileType != 0)
+                    throw new IOException("待取消项目不是可核验的环世界创意工坊模组；未处理本批项目。");
             }
+            if (expected.Count != 0) throw new IOException("Steam 工坊资料缺项；未处理本批项目。");
+        }
+        finally { SteamUGC.ReleaseQueryUGCRequest(query); }
+    }
 
-            // Wait once for the entire set, not once per item/group.
-            try { PumpUntil(() => callbackCount == callbacks.Count, TimeSpan.FromSeconds(30)); }
-            catch (TimeoutException)
+    private static void WaitForSteamIdle(PublishedFileId_t progressId)
+    {
+        var lastNotice = Stopwatch.StartNew();
+        var lastFileScan = Stopwatch.StartNew();
+        var activeFiles = 0;
+        while (true)
+        {
+            SteamAPI.RunCallbacks();
+            var games = RunningSteamGames();
+            if (lastFileScan.Elapsed >= TimeSpan.FromSeconds(5))
             {
-                foreach (var id in toUnsubscribe.Where(id => !settled.Contains(id) && outcomes[id].Error == "尚未处理。"))
-                    outcomes[id] = new(false, "等待 Steam 批量确认取消订阅超时；该项结果未确认，请刷新后核对。");
+                activeFiles = ActiveSteamFileTransfers();
+                lastFileScan.Restart();
             }
+            var transfers = ActiveWorkshopTransfers() + activeFiles;
+            if (games == 0 && transfers == 0) return;
+            if (lastNotice.Elapsed >= TimeSpan.FromSeconds(10))
+            {
+                Progress(progressId, $"Steam 正忙（运行中的 Steam 游戏 {games} 个，创意工坊下载/排队 {transfers} 项）；空闲后自动继续。关闭软件可取消等待。");
+                lastNotice.Restart();
+            }
+            Thread.Sleep(1000);
+        }
+    }
 
-            // Verify successful callbacks with one subscription-list snapshot instead of
-            // GetItemState per mod. Retry briefly only if Steam has not refreshed the list yet.
-            var awaitingState = accepted.ToHashSet();
-            var stateWatch = Stopwatch.StartNew();
-            while (awaitingState.Count > 0 && stateWatch.Elapsed < TimeSpan.FromSeconds(5))
+    private static void WaitForSteamClient(PublishedFileId_t progressId)
+    {
+        var lastNotice = Stopwatch.StartNew();
+        while (!SteamAPI.IsSteamRunning())
+        {
+            if (lastNotice.Elapsed >= TimeSpan.FromSeconds(10))
+            {
+                Progress(progressId, "尚未检测到 Steam；请启动并登录 Steam，启动后会自动继续。关闭软件可取消等待。");
+                lastNotice.Restart();
+            }
+            Thread.Sleep(1000);
+        }
+    }
+
+    private static int RunningSteamGames()
+    {
+        var count = 0;
+        foreach (var process in Process.GetProcesses())
+        {
+            using (process)
             {
                 try
                 {
-                    var current = SubscribedItemIds();
-                    foreach (var id in awaitingState.Where(id => !current.Contains(id)).ToArray())
+                    var path = process.MainModule?.FileName;
+                    if (path is not null && path.Contains($"{Path.DirectorySeparatorChar}steamapps{Path.DirectorySeparatorChar}common{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)) count++;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or System.Security.SecurityException) { }
+            }
+        }
+        return count;
+    }
+
+    private static int ActiveSteamFileTransfers()
+    {
+        var roots = SteamRoots();
+        if (roots.Count == 0) throw new IOException("无法确认 Steam 游戏库位置；为避免影响 Steam 活动，暂不取消订阅。");
+        var active = 0;
+        foreach (var root in roots)
+        {
+            foreach (var relative in new[] { Path.Combine("steamapps", "downloading"), Path.Combine("steamapps", "workshop", "downloads") })
+            {
+                var directory = Path.Combine(root, relative);
+                if (!Directory.Exists(directory)) continue;
+                try
+                {
+                    foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
                     {
-                        awaitingState.Remove(id);
-                        outcomes[id] = new(true, null);
-                        Progress(id, "已确认取消订阅");
+                        if (++active > 0 && File.GetLastWriteTimeUtc(file) >= DateTime.UtcNow.AddSeconds(-20)) return 1;
+                        if (active > 50000) throw new IOException("Steam 下载目录项目过多，无法安全确认空闲；暂不取消订阅。");
                     }
                 }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException)
+                catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
                 {
-                    foreach (var id in awaitingState) outcomes[id] = new(false, "无法核对取消订阅状态：" + ex.Message);
-                    awaitingState.Clear();
-                    break;
+                    if (ex is IOException io && io.Message.Contains("项目过多", StringComparison.Ordinal)) throw;
+                    throw new IOException("无法读取 Steam 下载活动状态；为避免影响 Steam，暂不取消订阅。", ex);
                 }
-                if (awaitingState.Count > 0) Thread.Sleep(100);
             }
-            foreach (var id in awaitingState)
-                outcomes[id] = new(false, "Steam 已接收请求，但订阅清单仍包含此项目；请刷新后核对。");
         }
-        finally { foreach (var callback in callbacks) callback.Dispose(); }
+        return 0;
+    }
 
-        foreach (var id in ids.Where(id => outcomes[id].Error == "尚未处理。"))
-            outcomes[id] = new(false, "操作未能确认。");
-        foreach (var id in ids.Where(id => !outcomes[id].Success))
-            Progress(id, "未完成：" + outcomes[id].Error);
-        Write(new { Kind = "result", Success = true, Operation = "unsubscribe-many",
-            Items = ids.Select(id => new { Id = id.ToString(), outcomes[id].Success, outcomes[id].Error }).ToArray() });
+    private static IReadOnlyList<string> SteamRoots()
+    {
+        var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var process in Process.GetProcessesByName("steam"))
+        {
+            using (process)
+            {
+                try
+                {
+                    var executable = process.MainModule?.FileName;
+                    if (string.IsNullOrWhiteSpace(executable)) continue;
+                    var root = Path.GetDirectoryName(executable);
+                    if (root is null) continue;
+                    roots.Add(root);
+                    var manifest = Path.Combine(root, "steamapps", "libraryfolders.vdf");
+                    if (!File.Exists(manifest)) continue;
+                    var text = File.ReadAllText(manifest);
+                    if (text.Length > 4 * 1024 * 1024) throw new IOException("Steam 游戏库清单过大，无法确认 Steam 空闲状态。");
+                    foreach (Match match in Regex.Matches(text, "\\\"path\\\"\\s*\\\"((?:\\\\\\\\.|[^\\\"])*)\\\"", RegexOptions.CultureInvariant))
+                    {
+                        var value = match.Groups[1].Value.Replace("\\\\", "\\", StringComparison.Ordinal);
+                        if (Path.IsPathFullyQualified(value) && Directory.Exists(value)) roots.Add(value);
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or System.Security.SecurityException)
+                { throw new IOException("无法核对 Steam 游戏库；为避免影响 Steam，暂不取消订阅。", ex); }
+            }
+        }
+        return roots.ToArray();
+    }
+
+    private static int ActiveWorkshopTransfers()
+    {
+        var count = SteamUGC.GetNumSubscribedItems();
+        if (count > 100000) throw new IOException("Steam 订阅列表过大，无法安全判断下载状态；暂不取消订阅。");
+        var ids = new PublishedFileId_t[count];
+        var actual = SteamUGC.GetSubscribedItems(ids, count);
+        if (actual > count || SteamUGC.GetNumSubscribedItems() != actual)
+            throw new IOException("Steam 订阅列表正在变化，无法确认空闲状态；暂不取消订阅。");
+        var active = 0;
+        foreach (var id in ids.Take((int)actual))
+        {
+            var state = (EItemState)SteamUGC.GetItemState(id);
+            if (state.HasFlag(EItemState.k_EItemStateDownloading) || state.HasFlag(EItemState.k_EItemStateDownloadPending)) active++;
+        }
+        return active;
     }
 
     private static Item State(PublishedFileId_t id)
@@ -499,17 +568,6 @@ internal static class Program
         SteamUGC.GetItemDownloadInfo(id, out var bytes, out var total);
         return new(id.ToString(), state.HasFlag(EItemState.k_EItemStateSubscribed), installed, directory,
             state.HasFlag(EItemState.k_EItemStateDownloading), state.HasFlag(EItemState.k_EItemStateDownloadPending), bytes, total);
-    }
-
-    private static HashSet<PublishedFileId_t> SubscribedItemIds()
-    {
-        var count = SteamUGC.GetNumSubscribedItems();
-        if (count > 100000) throw new IOException("Steam 订阅清单过大。");
-        var ids = new PublishedFileId_t[count];
-        var actual = SteamUGC.GetSubscribedItems(ids, count);
-        if (actual > count || SteamUGC.GetNumSubscribedItems() != actual)
-            throw new IOException("Steam 订阅清单正在变化，请稍后重试。");
-        return ids.Take((int)actual).ToHashSet();
     }
 
     private static T Wait<T>(SteamAPICall_t call, TimeSpan timeout) where T : struct

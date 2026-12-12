@@ -1,24 +1,9 @@
-# Local work and build output
-/work/
-/archive/
-**/bin/
-**/obj/
-**/node_modules/
-**/__pycache__/
-**/.pytest_cache/
-**/.venv/
-**/target/
-
-# Credentials and local settings
-.env
-.env.*
-!.env.example
-*.local
-*.user
-
-# Editor and OS state
+work/
+bin/
+obj/
 .vs/
-.idea/
-Thumbs.db
-.DS_Store
+*.user
+*.key
+*.pem
+*.pfx
 src/RimWise.SteamBridge/Vendor/*.dll

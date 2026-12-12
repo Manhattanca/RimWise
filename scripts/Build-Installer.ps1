@@ -72,6 +72,9 @@ foreach ($previous in Get-ChildItem -LiteralPath $releases -Directory) {
 }
 foreach ($directory in ($emptyDirs | Sort-Object Length -Descending)) { $retired.Add("RemoveKnownEmptyDir('$directory');") }
 [IO.File]::WriteAllLines((Join-Path $work 'RetiredInstallerFiles.iss'), $retired)
+$knownExecutableHashes = @($allowed['RimWise.exe'] | Sort-Object) -join '|'
+if (!$knownExecutableHashes -or $knownExecutableHashes -notmatch '^[a-fA-F0-9|]+$') { throw 'Known executable ownership hashes are missing.' }
+[IO.File]::WriteAllText((Join-Path $work 'InstallerOwnership.iss'), "#define KnownInstalledExecutableHashes '|$knownExecutableHashes|'`n", [System.Text.UTF8Encoding]::new($false))
 $checks = foreach ($name in ($current.Keys | Sort-Object)) {
     $local = $name.Replace('/','\')
     "CheckPayloadFile('$local', '|$($allowed[$name] -join '|')|', '$($current[$name])');"

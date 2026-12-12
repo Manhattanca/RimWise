@@ -222,14 +222,15 @@ public partial class GameLogPage : UserControl, IDisposable
         try
         {
             var settings = new AiSettingsStore(UserStorage.DirectoryPath).Load();
-            var key = new LocalEncryptedSecretStore(UserStorage.DirectoryPath).Read(settings.SecretName);
+            var key = AiClientFactory.RequiresApiKey(settings)
+                ? new LocalEncryptedSecretStore(UserStorage.DirectoryPath).Read(settings.SecretName) : null;
             var mods = catalogue() ?? new ModCatalogue([]);
             var request = await Task.Run(() => GameLogAnalysis.CreateRequest(PlayerLogReader.Read(reader.Path, mods) with { Kind = kind },
                 mods, settings, key, cancellation.Token), cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             var snapshotTime = DateTime.Now;
             if (revision == generation) AnalysisText.Text = "AI 正在分析来源…";
-            using var client = new AiClient();
+            using var client = AiClientFactory.Create(settings);
             var result = await GameLogAnalysis.AnalyzeAsync(request, UserStorage.DirectoryPath, client, cancellation.Token);
             if (disposed || revision != generation) return;
             var content = result.Succeeded ? result.Response?.StartupDiagnosis?.Reason ?? result.Response?.Summary : result.Message;

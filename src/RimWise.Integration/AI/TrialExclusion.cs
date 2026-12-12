@@ -1,4 +1,4 @@
-using RimWise.Core;
+﻿using RimWise.Core;
 
 namespace RimWise.Integration.AI;
 
@@ -12,9 +12,6 @@ public sealed record TrialExclusion(string SelectedId, string[] RemovedIds, stri
     public bool ReadFailureUnattributed { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool SuspectedFailureVerification { get; init; }
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    public bool CascadingFailureRemoval { get; init; }
-    public string? TriggeredByRemovedId { get; init; }
     public string? FailureFingerprint { get; init; }
     public string[] ErrorSignatures { get; init; } = [];
     internal void Validate()
@@ -24,12 +21,6 @@ public sealed record TrialExclusion(string SelectedId, string[] RemovedIds, stri
         if (SuspectedFailureVerification && (ReadFailureRemoval || DiagnosticCodes is null
             || !DiagnosticCodes.Any(SuspectedModFailureTrials.IsFailureCode)))
             throw new InvalidDataException("疑似故障验证记录缺少对应的加载失败证据。");
-        if (CascadingFailureRemoval != (TriggeredByRemovedId is not null)
-            || CascadingFailureRemoval && (ErrorSignatures is null || ErrorSignatures.Length == 0)
-            || TriggeredByRemovedId is { } trigger && (string.IsNullOrWhiteSpace(trigger)
-                || trigger.Length > AiModIdentifier.MaximumLength || trigger.Any(char.IsControl)
-                || trigger.Equals(SelectedId, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("连带故障移除记录无效。");
         if (!MaintenanceErrorMemory.Valid(ErrorSignatures) || ErrorSignatures.Length > 100)
             throw new InvalidDataException("试排除错误明细指纹无效。");
         if (FailureFingerprint is not null && !MaintenanceFailureSignature.Valid(FailureFingerprint))
@@ -101,7 +92,8 @@ internal static class TrialExclusionPlanning
 
     internal static IReadOnlyList<TrialExclusion> Candidates(MaintenanceGameReport report, ModCatalogue catalogue,
         IReadOnlyList<string> order, IReadOnlyList<string> retained, GameVersion version, int attempt,
-        IReadOnlyList<string>? cycleMembers = null)
+        IReadOnlyList<string>? cycleMembers = null, IReadOnlyList<string>? locallyAssociatedSources = null,
+        string? localAssociationCode = null)
     {
         if (!report.CanDiagnose || report.Errors.Count == 0 || report.StartupFailure?.Context.EnvironmentFailure == true)
             return [];
@@ -111,12 +103,9 @@ internal static class TrialExclusionPlanning
             && Active(f.PackageId) is not null).ToArray();
         // Files are bounded, error-targeted local evidence. A reference is a hypothesis, never proof.
         var files = report.LogContext?.Files.Where(f => f.OrderIndex > 0 && Active(f.PackageId) is not null).ToArray() ?? [];
-        var subjects = RimWise.Integration.Game.DiagnosticLogContext.SubjectSymbols(report.Errors);
-        var subjectOwners = report.LogContext?.Owners.Where(owner => owner.Basis == "assembly-type"
-            && subjects.Contains(owner.Symbol, StringComparer.Ordinal)).Select(owner => Active(owner.PackageId))
-            .OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
         var members = facts.Select(f => Active(f.PackageId)!).Concat(files.Select(f => Active(f.PackageId)!))
-            .Concat(subjectOwners).Concat((cycleMembers ?? []).Select(Active).OfType<string>())
+            .Concat((cycleMembers ?? []).Select(Active).OfType<string>())
+            .Concat((locallyAssociatedSources ?? []).Select(Active).OfType<string>())
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (cycleMembers is not null)
             members = members.Intersect(cycleMembers, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -131,8 +120,14 @@ internal static class TrialExclusionPlanning
         var options = DeclaredConflictResolution.Options(catalogue, order, retained, version, members);
         // Interceptor stacks list innocent patches too. A verified type named by
         // the error itself is a more specific experimental candidate than those frames.
+        var subjects = RimWise.Integration.Game.DiagnosticLogContext.SubjectSymbols(report.Errors);
+        var subjectOwners = report.LogContext?.Owners.Where(owner => owner.Basis == "assembly-type"
+            && subjects.Contains(owner.Symbol, StringComparer.Ordinal)).Select(owner => Active(owner.PackageId))
+            .OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+        var locallyAssociated = (locallyAssociatedSources ?? []).Select(Active).OfType<string>()
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var candidates = options.Where(o => o.BlockedReason is null)
-            .OrderBy(o => subjectOwners.Contains(o.Identifier) ? 0 : 1)
+            .OrderBy(o => subjectOwners.Contains(o.Identifier) || locallyAssociated.Contains(o.Identifier) ? 0 : 1)
             .ThenBy(o => facts.Any(f => Active(f.PackageId) == o.Identifier && f.Code is "GamePatchFailure" or "GameTypeLoadFailure") ? 0
                 : files.Any(f => Active(f.PackageId) == o.Identifier && f.Kind == "active-patch") ? 1
                 : files.Any(f => Active(f.PackageId) == o.Identifier && f.Kind == "active-reference") ? 2
@@ -140,52 +135,23 @@ internal static class TrialExclusionPlanning
             .ThenBy(o => o.RemovedIds.Count);
         return candidates.Select(selected =>
         {
-            var codes = facts.Where(f => Active(f.PackageId) == selected.Identifier).Select(f => f.Code).Distinct().ToArray();
+            var codes = facts.Where(f => Active(f.PackageId) == selected.Identifier).Select(f => f.Code)
+                .Concat(locallyAssociated.Contains(selected.Identifier) && localAssociationCode is not null
+                    ? [localAssociationCode] : [])
+                .Distinct().ToArray();
             return new TrialExclusion(selected.Identifier, selected.RemovedIds.ToArray(), order.ToArray(),
                 codes.Length == 0 ? ["GameLogError"] : codes, attempt)
                 { FailureFingerprint = MaintenanceFailureSignature.Create(report), ErrorSignatures = report.ErrorSignatures.ToArray() };
         }).ToArray();
     }
 
-    // A removal may expose a second mod's failure even without a declared dependency edge.
-    // Permit this only when the new, fully captured error set contains a new signature and
-    // current red-error symbols have exactly one verified active owner.
-    internal static IReadOnlyList<TrialExclusion> CascadingCandidates(MaintenanceGameReport report,
-        ModCatalogue catalogue, IReadOnlyList<string> order, IReadOnlyList<string> retained,
-        GameVersion version, int attempt, TrialExclusion previous)
-    {
-        if (!report.CanDiagnose || report.Errors.Count == 0 || report.ErrorSignatures.Length == 0
-            || !report.ErrorSignatures.Except(previous.ErrorSignatures, StringComparer.Ordinal).Any()) return [];
-        var owners = report.LogContext?.Owners ?? [];
-        var errorOwners = report.Errors.SelectMany(error =>
-        {
-            var subjects = Game.DiagnosticLogContext.SubjectSymbols([error]).ToHashSet(StringComparer.Ordinal);
-            return owners.Where(owner => owner.Basis == "assembly-type" && subjects.Contains(owner.Symbol))
-                .Select(owner => order.FirstOrDefault(id => id.Equals(owner.PackageId, StringComparison.OrdinalIgnoreCase)
-                    || catalogue.Resolve(id, version).UniqueInstallation?.PackageId.Equals(owner.PackageId, StringComparison.OrdinalIgnoreCase) == true));
-        }).Where(id => id is not null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (errorOwners.Length != 1) return [];
-        return Candidates(report, catalogue, order, retained, version, attempt)
-            .Where(candidate => candidate.SelectedId.Equals(errorOwners[0], StringComparison.OrdinalIgnoreCase))
-            .Select(candidate => candidate with { CascadingFailureRemoval = true, TriggeredByRemovedId = previous.SelectedId })
-            .ToArray();
-    }
-
     internal static string[] Replay(ModCatalogue catalogue, IReadOnlyList<string> original,
         IReadOnlyList<string> retained, GameVersion version, IReadOnlyList<TrialExclusion> trials)
     {
         var current = original.ToArray();
-        TrialExclusion? previous = null;
         foreach (var trial in trials)
         {
             trial.Validate();
-            if (trial.CascadingFailureRemoval)
-            {
-                if (previous is null || !trial.TriggeredByRemovedId!.Equals(previous.SelectedId, StringComparison.OrdinalIgnoreCase)
-                    || !previous.RemovedIds.Contains(trial.TriggeredByRemovedId, StringComparer.OrdinalIgnoreCase)
-                    || !trial.ErrorSignatures.Except(previous.ErrorSignatures, StringComparer.Ordinal).Any())
-                    throw new InvalidDataException("连带故障移除缺少前序移除来源或新增红字证据。");
-            }
             if (!current.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(trial.TestedOrder))
                 throw new InvalidDataException("临时试排除的测试组合已变化。");
             if (trial.ReadFailureRemoval && (!MetadataReadFailureTrials.IsAffected(catalogue, trial.SelectedId, version)
@@ -198,7 +164,6 @@ internal static class TrialExclusionPlanning
             if (option.BlockedReason is not null || !option.RemovedIds.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(trial.RemovedIds))
                 throw new InvalidDataException("临时试排除的保护或连带依赖已变化。");
             current = current.Except(trial.RemovedIds, StringComparer.OrdinalIgnoreCase).ToArray();
-            previous = trial;
         }
         return current;
     }
@@ -245,8 +210,7 @@ internal static class TrialExclusionPlanning
         }
         return new(before.ToArray(), rejected.Count == 0 ? target.ToArray() : before.ToArray(),
             AiOrderPlanner.Fingerprint(before, catalogue, retained, rules, version), rejected.ToArray(),
-            trials.Select(t => (t.CascadingFailureRemoval ? $"移除前序故障项 {t.TriggeredByRemovedId} 后，该模组出现了可唯一归属的新红字，已连带从本轮排序剔除（安装文件保留）："
-                : t.ReadFailureRemoval ? MetadataReadFailureTrials.RemovalReason(t) + "："
+            trials.Select(t => (t.ReadFailureRemoval ? MetadataReadFailureTrials.RemovalReason(t) + "："
                 : t.SuspectedFailureVerification ? "疑似故障模组验证（临时停用，未证明根因）：" : "临时试排除（未证明根因）：") + t.SelectedId)
                 .Concat(trials.Any(t => t.ReadFailureRemoval) && MetadataReadFailureTrials.HasUnknownDependencies(constraints, target, version)
                     ? [MetadataReadFailureTrials.UnknownDependenciesNotice] : Array.Empty<string>()).ToArray());

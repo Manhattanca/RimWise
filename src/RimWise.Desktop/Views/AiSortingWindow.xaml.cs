@@ -269,7 +269,7 @@ public partial class AiSortingWindow : Window
         });
         using var notice = new AiWaitNotice(WaitNoticeDelay, (elapsed, _) =>
         {
-            if (closed || cancellation.IsCancellationRequested) return;
+            if (closed || !receiving || cancellation.IsCancellationRequested) return;
             var quiet = elapsed - (lastContent ?? TimeSpan.Zero);
             StatusText.Text = lastContent is null
                 ? $"等待服务响应… 已等待 {elapsed.TotalSeconds:F0} 秒"
@@ -284,22 +284,29 @@ public partial class AiSortingWindow : Window
             StatusText.Text = "正在生成排序方案…";
             await usageRefreshTask.WaitAsync(cancellation.Token);
             var response = await session.RequestAsync(settings, estimate, cancellation.Token, progress);
+            // A queued reminder tick must not overwrite the result or invalidation message.
+            receiving = false;
             if (closed || ownerLifetime.IsCancellationRequested) return;
             RefreshConfiguration();
             outcome = response;
             ShowResult(response);
+            var latestSettings = session.SettingsStore.Load();
             if (cancellation.IsCancellationRequested)
                 InvalidateResult("已取消排序；服务可能已经计费，本次结果不会应用。");
             else if (response.Plan?.CanApply == true && !session.CanApply(response))
                 InvalidateResult("请求期间排序或模组资料已变化，请重新开始排序。");
-            else if (settings != response.Settings)
+            else if (latestSettings != response.Settings)
+            {
+                settings = latestSettings;
                 InvalidateResult("请求期间 AI 设置已变化，请重新开始排序。");
+            }
             else if (!response.Result.Succeeded) StatusText.Text = response.Result.Message;
             else if (response.Plan?.CanApply == true) StatusText.Text = "排序方案已生成，请预览变化。";
             else StatusText.Text = response.Plan?.Rejected.Count > 0 ? "本次方案未通过校验。" : "无需调整当前排序。";
         }
         catch (OperationCanceledException)
         {
+            receiving = false;
             if (!closed)
             {
                 StatusText.Text = "已取消排序；服务可能已经计费。";
@@ -307,7 +314,7 @@ public partial class AiSortingWindow : Window
             }
         }
         catch (Exception ex) when (IsExpectedError(ex))
-        { if (!closed) StatusText.Text = "自动排序未完成：" + ex.Message; }
+        { receiving = false; if (!closed) StatusText.Text = "自动排序未完成：" + ex.Message; }
         finally
         {
             receiving = false;

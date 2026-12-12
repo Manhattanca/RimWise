@@ -28,11 +28,6 @@ public sealed record AiRequest(
     public AiLogContext? LogContext { get; init; }
     public IReadOnlyList<AiModRequirementFact> ModRequirements { get; init; } = [];
     public IReadOnlyList<RimWise.Core.CustomOrderRule> OrderRules { get; init; } = [];
-    // Fixed, locally generated feedback only; provider replies and raw logs are never copied here.
-    public string? CorrectionFeedback { get; init; }
-    // One bounded DeepSeek-only recovery after a successful but actionless reply.
-    public bool DeepSeekActionRecovery { get; init; }
-    public bool HasVerifiedCorrectionLesson { get; init; }
 }
 
 public sealed record AiClientResult(
@@ -52,10 +47,15 @@ public sealed record AiConnectionResult(bool Succeeded, string Message)
 {
     public AiTokenUsage? Usage { get; init; }
     public IReadOnlyList<string> Models { get; init; } = [];
+    public IReadOnlyList<AiModelOption> ModelOptions { get; init; } = [];
+    public string? SelectedModelValue { get; init; }
 }
 
-public interface IAiClient
+public sealed record AiModelOption(string Value, string DisplayName);
+
+public interface IAiClient : IDisposable
 {
+    void IDisposable.Dispose() { }
     Task<AiConnectionResult> TestConnectionAsync(AiSettings settings, string? apiKey, CancellationToken cancellationToken);
     Task<AiClientResult> ProbeModelAsync(AiRequest request, CancellationToken cancellationToken) =>
         Task.FromResult(new AiClientResult(false, "当前客户端不支持模型调用校验。", null, null));
@@ -338,6 +338,10 @@ public sealed class AiClient : IAiClient, IDisposable
 
     public static string? ConfigurationProblem(AiSettings settings, bool requireModel = true) => settings.Provider == AiProviderKind.LocalModel
         ? "本地模型接口尚未开放，请选择兼容 OpenAI API 的服务。"
+        : settings.Provider == AiProviderKind.DeepSeekHarness
+            ? string.IsNullOrWhiteSpace(settings.DshExecutablePath) || !File.Exists(settings.DshExecutablePath)
+                ? "请选择已安装的 DeepSeek Harness 程序。"
+                : requireModel && string.IsNullOrWhiteSpace(settings.Model) ? "请连接 DSH 并选择一个可用模型。" : null
         : string.IsNullOrWhiteSpace(settings.Endpoint) || requireModel && string.IsNullOrWhiteSpace(settings.Model)
             ? "请先填写 AI 地址和模型名称。" : null;
 

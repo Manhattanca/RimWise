@@ -1,4 +1,5 @@
 ; Build with scripts/Build-Installer.ps1. No user data is part of this payload.
+#include "InstallerOwnership.iss"
 #ifndef AppVersion
   #error AppVersion is required
 #endif
@@ -207,6 +208,32 @@ begin
   Result := True;
 end;
 
+function IsKnownRegisteredRimWiseInstall(AllowedExecutableHashes: String): Boolean;
+var
+  InstalledVersion, RegisteredPath, ExpectedPath, ExecutablePath: String;
+  PreviousVersion, NewVersion: Int64;
+  RegistryKey: String;
+begin
+  Result := False;
+  if IsPortableUpdate then exit;
+  RegistryKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppIdValue}_is1';
+  if not RegQueryStringValue(HKCU, RegistryKey, 'DisplayVersion', InstalledVersion) then exit;
+  if not RegQueryStringValue(HKCU, RegistryKey, 'InstallLocation', RegisteredPath) then exit;
+  ExpectedPath := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  RegisteredPath := RemoveBackslashUnlessRoot(RegisteredPath);
+  if CompareText(ExpectedPath, RegisteredPath) <> 0 then exit;
+  if not StrToVersion(InstalledVersion, PreviousVersion) or
+     not StrToVersion('{#AppVersion}', NewVersion) or
+     (ComparePackedVersion(PreviousVersion, NewVersion) > 0) then exit;
+  ExecutablePath := AddBackslash(ExpectedPath) + 'RimWise.exe';
+  if not IsPlainPath(ExecutablePath) or not FileExists(ExecutablePath) then exit;
+  try
+    Result := Pos('|' + Lowercase(GetSHA256OfFile(ExecutablePath)) + '|', AllowedExecutableHashes) > 0;
+  except
+    Result := False;
+  end;
+end;
+
 procedure CheckPayloadFile(RelativePath, AllowedHashes, ExpectedHash: String);
 var
   Target, SourcePath: String;
@@ -216,7 +243,9 @@ begin
     RaiseException('安装位置包含目录链接或同名目录：' + RelativePath);
   if FileExists(Target) then
     if Pos('|' + Lowercase(GetSHA256OfFile(Target)) + '|', AllowedHashes) = 0 then
-      RaiseException('安装位置存在无法确认归属的同名文件：' + RelativePath);
+      if not ((CompareText(RelativePath, 'RimWise.package.json') = 0) and
+          IsKnownRegisteredRimWiseInstall('{#KnownInstalledExecutableHashes}')) then
+        RaiseException('安装位置存在无法确认归属的同名文件：' + RelativePath);
 #ifdef ExternalPayload
   SourcePath := ExpandConstant('{src}\payload\') + RelativePath;
   if not IsPlainPath(SourcePath) or not FileExists(SourcePath) then

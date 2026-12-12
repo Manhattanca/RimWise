@@ -40,6 +40,22 @@ internal static class AiSortingSmokeCheck
     private static async Task RunAsync(MainWindow main, string output)
     {
         var checks = new List<string>();
+        var cancelRequested = false;
+        Assert(SortingTaskCoordinator.TryStart(new object(), () => cancelRequested = true, out var sortingLease, out var noActive)
+            && sortingLease is not null && noActive is null, "Could not reserve the process-wide sorting slot.");
+        Assert(!SortingTaskCoordinator.TryStart(new object(), () => { }, out var deniedLease, out var activeTask)
+            && deniedLease is null && activeTask is not null && !activeTask.Completion.IsCompleted,
+            "A second sorting task was allowed to overlap the current task.");
+        activeTask!.Cancel();
+        Assert(cancelRequested && !activeTask.Completion.IsCompleted,
+            "Cancellation request did not remain distinct from completion/cleanup.");
+        sortingLease!.Dispose();
+        await activeTask.Completion;
+        Assert(SortingTaskCoordinator.TryStart(new object(), () => { }, out var nextLease, out _),
+            "A new task could not start after the previous task released its lease.");
+        nextLease!.Dispose();
+        checks.Add("sorting coordinator serializes tasks and waits for prior cleanup after cancellation");
+
         Assert(!AutomaticSortingSession.HasOrderChanges(["first.mod", "second.mod"], ["FIRST.MOD", "second.mod"])
             && AutomaticSortingSession.HasOrderChanges(["first.mod", "second.mod"], ["second.mod", "first.mod"]),
             "Stopped-order routing did not distinguish an unchanged order from a real reorder.");
@@ -478,14 +494,6 @@ internal static class AiSortingSmokeCheck
                     && !AutomaticSortingSession.NeedsLastOrderChoice(last.Maintenance with { OriginalRestored = false }),
                     "An unsafe or absent last order offered publication.");
             }
-            var unchangedStop = new AutomaticMaintenanceResult(new(MaintenanceOutcome.Stopped,
-                "AI 未提出可执行的新排序动作；原排序及日志已保留。", 1, 1, 20, false,
-                Order().ToArray(), true), null, []);
-            var unchangedNotice = AiSortingWindow.TerminalNotice(unchangedStop, false);
-            Assert(!unchangedStop.LastOrderDecisionRecorded && unchangedNotice is { Title: "自动排序未完成" }
-                && unchangedNotice.Value.Text.Contains("AI 未提出可执行的新排序动作", StringComparison.Ordinal),
-                "An unchanged-order fallback suppressed the automatic-stop reason instead of notifying the player.");
-            checks.Add("unchanged original order remains distinct from an explicit restore choice and shows its stop reason");
             checks.Add("cancelled, failed, token/attempt stopped tasks offer keep/save or restore; one-step undo, stale edits and unsafe recovery protected");
             Reset();
             var rereadRequest = AiSortingSession.CreateRequest(vm, settings, null);
@@ -742,6 +750,45 @@ internal static class AiSortingSmokeCheck
                 && AiSortingWindow.CompletionNotice(warningSuccess with { Maintenance = warningSuccess.Maintenance with
                     { Outcome = MaintenanceOutcome.Stopped } }) is null, "Unapplied or failed results cannot show success.");
             checks.Add("warning-only completion dialog and trial-choice routing never report unsaved or failed results as success");
+            var lowRedStopped = new AutomaticMaintenanceResult(new(MaintenanceOutcome.Stopped,
+                "AI 未提出可执行的新排序动作；分析文字不会自动转成修改。原排序及日志已保留，剩余错误尚未解决。",
+                2, 1, 120, false, ["first.mod", "second.mod"], true)
+                { Analysis = "已检查现有证据，但无法提出新的可验证调整。", RemainingRedErrorCount = 2,
+                    HasGameTestReport = true, ReplyFailure = AiReplyFailure.None }, null, []);
+            var lowRedNotice = AiSortingWindow.TerminalNotice(lowRedStopped, false);
+            Assert(AiSortingWindow.IsNormalEndWithRemainingErrors(lowRedStopped)
+                && lowRedNotice is { Title: "自动排序已结束", Image: MessageBoxImage.Information }
+                && lowRedNotice.Value.Text.Contains("本轮剩余红字：2 条", StringComparison.Ordinal)
+                && lowRedNotice.Value.Text.Contains("AI 已完成分析，但未能进一步定位", StringComparison.Ordinal)
+                && !lowRedNotice.Value.Text.Contains("不表示剩余红字已修复", StringComparison.Ordinal)
+                && AutomaticSortingSession.NeedsLastOrderChoice(lowRedStopped.Maintenance),
+                "A normal AI no-action end should report the red count and allow the last candidate choice without the removed disclaimer.");
+            var manyRedStopped = lowRedStopped with { Maintenance = lowRedStopped.Maintenance with { RemainingRedErrorCount = 7 } };
+            Assert(AiSortingWindow.TerminalNotice(manyRedStopped, false)?.Title == "自动排序已结束",
+                "Non-AI stop reasons should use the normal ended flow and report the exact remaining count, not only the under-five case.");
+            var aiFailureWithReport = lowRedStopped with { Maintenance = lowRedStopped.Maintenance with
+                { ReplyFailure = AiReplyFailure.ServiceFailure } };
+            Assert(AiSortingWindow.TerminalNotice(aiFailureWithReport, false)?.Title == "AI 错误，自动排序已停止",
+                "A provider/model failure must remain an AI-stop warning rather than normal completion.");
+            Assert(!AutomaticSortingSession.NeedsLastOrderChoice(aiFailureWithReport.Maintenance),
+                "An AI service failure must not offer saving a failed candidate.");
+            checks.Add("non-AI stop outcomes use normal ended flow with remaining red count while AI failures remain stops");
+            var savePreview = new OrderPreviewWindow(new(new LoadOrder(["first.mod"]), new LoadOrder(["second.mod"])),
+                "自动排序已结束", "测试预览", "保存新排序", "恢复原排序", confirmOnRight: true);
+            var previewActions = (StackPanel)savePreview.FindName("ActionButtons");
+            Assert(Equals(previewActions.Children[0], savePreview.CancelButton)
+                && Equals(previewActions.Children[1], savePreview.ConfirmButton)
+                && Equals(savePreview.ConfirmButton.Content, "保存新排序")
+                && Equals(savePreview.CancelButton.Content, "恢复原排序"),
+                "Stopped-order choice must show restore on the left and save on the right.");
+            checks.Add("stopped-order choice places restore left and save right");
+            if (Environment.GetEnvironmentVariable("RIMWISE_AI_SORTING_SMOKE_SCOPE") == "end-choice")
+            {
+                File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new
+                    { Passed = true, Scope = "automatic-end-choice", RealAiRequest = false, RealGameRun = false, Checks = checks },
+                    new JsonSerializerOptions { WriteIndented = true }));
+                return;
+            }
             var vulkanSuccess = warningSuccess with { Maintenance = warningSuccess.Maintenance with
                 { HasVulkanConfigurationWarning = true } };
             Assert(AiSortingWindow.CompletionNotice(vulkanSuccess)?.Contains("Vulkan 配置读取错误") == true
@@ -866,7 +913,7 @@ internal static class AiSortingSmokeCheck
                         && Equals(trialWindow.KeepButton.Content, "不做处理"), "Trial dialog has no direct removal actions or mod rows.");
                     var firstRow = (DataGridRow)trialWindow.ModsList.ItemContainerGenerator.ContainerFromIndex(0);
                     var expected = (System.Windows.Media.SolidColorBrush)new MarkerBackgroundConverter().Convert(
-                        [trialRows[0].MarkerColor!, 0, trialWindow.ModsList.Background], typeof(System.Windows.Media.Brush), "", System.Globalization.CultureInfo.InvariantCulture);
+                        [trialRows[0].MarkerColor!, 0, trialWindow.ModsList.RowBackground], typeof(System.Windows.Media.Brush), "", System.Globalization.CultureInfo.InvariantCulture);
                     Assert(((System.Windows.Media.SolidColorBrush)firstRow.Background).Color == expected.Color,
                         "Trial row lost the original color marker.");
                     PrototypeSmokeCheck.SavePreview(trialWindow, Path.Combine(output, theme + "-试排除确认最小尺寸.png"));
@@ -1062,12 +1109,14 @@ internal static class AiSortingSmokeCheck
             checks.Add("duplicate prevention and mid-request edits");
 
             Reset(); pending = new(); client.Response = (_, _) => pending.Task;
+            window.WaitNoticeDelay = TimeSpan.FromMilliseconds(50);
             beforePending = client.Calls;
             active = window.StartSortingAsync();
             await WaitForRequest(beforePending, active);
             store.Save(settings with { Model = "changed-mid-request" });
             pending.SetResult(GoodReply()); await active; Unchanged();
             Assert(!window.ApplyButton.IsEnabled && window.StatusText.Text.Contains("设置已变化"), "Mid-request settings change was not invalidated: " + window.StatusText.Text);
+            window.WaitNoticeDelay = TimeSpan.FromSeconds(30);
             checks.Add("mid-request settings change invalidates response without extra request");
 
             Reset(); pending = new(); client.Response = (_, _) => pending.Task;
@@ -1259,7 +1308,7 @@ internal static class AiSortingSmokeCheck
                 Assert(!monitor.BusyForCheck && monitor.ProviderTextForCheck.Contains("本软件已匹配：0")
                     && !monitor.ProviderTextForCheck.Contains("120 token") && monitor.ProviderTextForCheck.Contains("不计入")
                     && monitor.ProviderTextForCheck.Contains("非全部历史") && monitor.WalletTextForCheck.Contains("3.5000"),
-                    "Usage monitor mixed wallet quota and tokens or omitted coverage.");
+                    $"Usage monitor mixed wallet quota and tokens or omitted coverage. provider={monitor.ProviderTextForCheck}; wallet={monitor.WalletTextForCheck}");
                 foreach (var theme in new[] { ThemePreference.Light, ThemePreference.Dark })
                 {
                     ((App)Application.Current).Themes.Select(theme, save: false);
@@ -1331,8 +1380,17 @@ internal static class AiSortingSmokeCheck
         store.Save(AiSettings.Default);
         File.WriteAllText(store.SettingsPath, "{ invalid AI settings");
         new AutomaticSortingPreferencesStore(root).SaveMode("offline", true);
-        ModInstallation Mod(string id, params string[] deps) => new(Path.Combine(root, id), id, ModSource.Local, "",
-            new(id, "test", id, ["1.7"], "", new(deps.Select(d => new ModDependency(d, d)).ToArray(), [], [], []), false), []);
+        var mods = Path.Combine(root, "Mods");
+        ModInstallation Mod(string id, params string[] deps)
+        {
+            var directory = Path.Combine(mods, id);
+            Directory.CreateDirectory(Path.Combine(directory, "About"));
+            var requirements = string.Join("", deps.Select(dependency => $"<li><packageId>{dependency}</packageId></li>"));
+            File.WriteAllText(Path.Combine(directory, "About", "About.xml"),
+                $"<ModMetaData><name>{id}</name><packageId>{id}</packageId><supportedVersions><li>1.7</li></supportedVersions><modDependencies>{requirements}</modDependencies></ModMetaData>");
+            return new(directory, id, ModSource.Local, "",
+                new(id, "test", id, ["1.7"], "", new(deps.Select(d => new ModDependency(d, d)).ToArray(), [], [], []), false), []);
+        }
         var vm = main.ViewModel;
         using var input = new MemoryStream(Encoding.UTF8.GetBytes("<ModsConfigData><version>1.7</version><activeMods><li>child</li></activeMods></ModsConfigData>"));
         var document = new ModsConfigXmlFormat().Read(input);
@@ -1344,7 +1402,7 @@ internal static class AiSortingSmokeCheck
         var notice = "";
         var passed = false;
         var window = new AiSortingWindow(vm, root, client: client, secrets: secrets,
-            gamePaths: () => throw new Exception("Offline accessed game launcher"),
+            gamePaths: () => new GamePaths { LocalModsDirectory = mods, TargetVersionOverride = "1.7" },
             prepareSave: () => throw new Exception("Offline saved game config")) { Owner = main,
             OfflineResultNotice = (message, success) => { notice = message; passed = success; } };
         window.Show();
@@ -1352,7 +1410,8 @@ internal static class AiSortingSmokeCheck
         {
             Assert(window.AutomaticButton.IsEnabled && window.PermissionBox.SelectedIndex == 3, "Offline blocked on AI settings");
             await window.StartAutomaticAsync();
-            Assert(passed && notice.Contains("未进行游戏测试") && vm.Rows.Select(r => r.PackageId).SequenceEqual(["parent", "child"]), "Offline result not applied or notice absent");
+            Assert(passed && notice.Contains("未进行游戏测试") && vm.Rows.Select(r => r.PackageId).SequenceEqual(["parent", "child"]),
+                $"Offline result not applied or notice absent: passed={passed}; notice={notice}; order={string.Join(",", vm.Rows.Select(r => r.PackageId))}; status={window.StatusText.Text}");
             Assert(client.Calls == 0 && secrets.Reads == 0 && window.TokenText.Text.Contains("0 token") && !File.Exists(Path.Combine(root, "ModsConfig.xml")), "Offline used AI or saved config");
             vm.UndoCommand.Execute(null);
             Assert(vm.Rows.Select(r => r.PackageId).SequenceEqual(["child"]), "Offline undo failed");
@@ -1512,7 +1571,9 @@ internal static class AiSortingSmokeCheck
             finally { restore.Close(); }
             checks.Add("backup recovery requires confirmation and restores both Chinese-path copies without changing order");
             remaining = await automatic.RefreshDuplicateInstallationsAsync(default);
-            Directory.Move(Path.Combine(mods, "二"), Path.Combine(root, "已移出副本"));
+            // Move the actual unselected copy. The selected copy can be either folder
+            // after content-based ranking, so hard-coding a folder name made this smoke flaky.
+            Directory.Move(ranked[0].Installation.Directory, Path.Combine(root, "已移出副本"));
             var resolved = new DuplicateModsWindow(remaining, automatic.RefreshDuplicateInstallationsAsync) { Owner = automatic };
             var refresh = main.Dispatcher.InvokeAsync(() => resolved.RefreshAsync(), DispatcherPriority.ApplicationIdle);
             Assert(resolved.ShowDialog() == true, "Resolved duplicates did not continue.");

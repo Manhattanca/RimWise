@@ -8,7 +8,7 @@ public sealed record AiConflictSuggestion(IReadOnlyList<string> PackageIds);
 public sealed record RuntimeConflictEvidence(string[] Members, string[] TestedOrder, string[] DiagnosticCodes)
 {
     private static readonly HashSet<string> Codes = new(StringComparer.Ordinal)
-    { "GameLogError", "GameMissingXmlParent", "GameTypeLoadFailure", "GameModContentFailure", "GamePatchFailure", "GameInitializationFailure", "GameHarmonyFailure", "GameTestBlockingFailure" };
+    { "GameLogError", "GameMissingXmlParent", "GameTypeLoadFailure", "GameModContentFailure", "GamePatchFailure", "GameInitializationFailure", "GameHarmonyFailure", "GameTestBlockingFailure", "GameStackCodeAssociation" };
 
     internal static bool IsDiagnosticCode(string code) => Codes.Contains(code);
 
